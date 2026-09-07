@@ -1,24 +1,47 @@
-# Repository Guidelines
+# patterson-grab-bag
+Status: archived; successor: none known. Monorepo of small experiments and prototypes, one project
+per `projects/<name>/`. Only project so far: `projects/secret-santa`, a Next.js 16 gift-exchange app
+with blind administration (admin can't see assignments).
 
-## Project Structure & Module Organization
-Treat the repository as a collection of small experiments. Create new work under `projects/<project-name>/`, each with a `README.md` describing the stack and purpose. Inside, keep `src/` for code, `tests/` for automated checks, `assets/` for static files, and `scripts/` for helper tooling. Shared utilities belong in `shared/` to avoid duplication. Keep the root clean: docs (`README.md`, `AGENTS.md`) and meta files only.
+Read first: README.md -> `projects/secret-santa/docs/SPECS.md`. Never infer status from this file.
 
-## Build, Test, and Development Commands
-Add a lightweight Makefile or package script per project so contributors have consistent entrypoints. Expected targets:
-- `make setup` installs dependencies (`pip install -r requirements.txt`, `npm install`, etc.).
-- `make fmt` and `make lint` run formatters and linters.
-- `make test` runs the full test suite.
-- `make run` starts the demo/CLI for local inspection.
-Run commands from the project folder, e.g., `cd projects/rogue-minesweeper && make test`.
+## Commands
+Run from the project folder, e.g. `cd projects/secret-santa`:
+```bash
+make setup     # npm install
+make fmt       # Prettier
+make lint      # ESLint
+make test      # Jest; single file: npm run test -- path/to/test.ts
+make run       # dev server
+make build     # production build
+make db-check / make db-migrate / make db-migrate-dev / make db-seed   # Prisma
+```
 
-## Coding Style & Naming Conventions
-Prefer 4-space indentation for Python and 2 spaces for JS/TS; follow language defaults elsewhere. Use canonical formatters (Black/Ruff for Python, Prettier/ESLint for JS/TS) and check in their configs. Name directories with kebab-case; use PascalCase for classes/types, snake_case for Python functions/variables, and camelCase for JS/TS functions/variables. Keep files focused; split large modules when they exceed a single clear concern.
+## Layout
+- `projects/<name>/` -- one project per subdirectory, own deps and tooling (`src/`, `tests/`,
+  `docs/`, own `package.json`/`Makefile`); `shared/` is for cross-project utilities (empty so far)
+- `projects/secret-santa/src/lib/` -- `db.ts` (Prisma client), `derangement.ts` (no-self-assignment
+  algorithm), `gmail-auth.ts` + `gmail-send.ts` (Gmail OAuth email sending), `encryption.ts` (OAuth
+  token encryption), `env.ts`, `logger.ts` (writes to `error.log`)
+- `projects/secret-santa/src/app/api/` -- `events/` (create), `admin/[adminToken]/` (manage,
+  randomize, notify, resend), `reveal/[accessToken]/` (participant reveal)
+- Stack (secret-santa): Next.js 16 App Router, React 19, TypeScript, Prisma on Postgres (Vercel
+  Postgres/Prisma Accelerate), Tailwind 4 + shadcn/ui, Gmail API via Google OAuth for email,
+  Jest + ts-jest
 
-## Testing Guidelines
-Default to the language’s mainstream runner (pytest for Python, vitest/jest for Node, cargo test for Rust). Place tests under `tests/` mirroring `src/` paths. Include negative and edge cases, and avoid network calls in unit tests. Target roughly 80% coverage for new modules and document any intentional gaps in the project README. Add smoke tests for CLIs or scripts invoked by `make run`.
+## Rules
+- New project: own `README.md` describing stack/purpose, `src/`, `tests/`, `docs/` as needed. Keep
+  the repo root to docs and meta files only.
+- kebab-case directories, PascalCase classes/components, camelCase functions/variables (snake_case
+  for Python if a project uses it)
+- GUID-based access (secret-santa): admin/participant links are UUID tokens, no auth; admin
+  endpoints never expose assignment mappings; participant list locks after randomization
+- Never commit secrets; `.env.local` + `.env.example` template. Real vars per `src/lib/env.ts`:
+  `PRISMA_DATABASE_URL` (or `POSTGRES_PRISMA_URL`/`POSTGRES_URL`), `DIRECT_URL`, `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `OAUTH_TOKEN_ENCRYPTION_KEY`
 
-## Commit & Pull Request Guidelines
-Write commits in imperative mood with a concise scope, e.g., `feat: add board parser` or `fix: handle empty grid`. Keep changes atomic and add short context in the body when needed. PRs should summarize intent, list manual/automated test results, link issues, and attach screenshots or sample output for UI/CLI changes. Request review once checks pass and docs (project README) are updated.
-
-## Security & Configuration Tips
-Never commit secrets; use `.env.local` or tool-specific secrets stores and provide `.env.example` templates. Pin dependencies where possible and add lockfiles. Prefer local stubs/mocks over live service keys; rotate any accidentally exposed values immediately.
+## Traps
+- Debugging secret-santa: check `projects/secret-santa/error.log` first (`tail -50 ...error.log`);
+  server-side errors log there with timestamp, level, message, stack trace
+- `projects/secret-santa/.env.example` is stale (still lists `RESEND_API_KEY`) -- email moved from
+  Resend to Gmail via Google OAuth; trust `src/lib/env.ts` over the example file
