@@ -110,6 +110,12 @@ application cannot prevent that without accounts for every participant; it makes
 act rather than an accident, and it leaves a trace: the participant's status changes to "opened",
 which the participant would notice when they had not opened it themselves.
 
+**The organizer's link is remembered by their browser.** Opening an organizer page stores its link
+and the exchange's name in that browser's local storage, so the home page can offer the way back
+(a lost link is otherwise a lost exchange). Anyone else using the same browser profile can follow
+it. The home page lists what is remembered and each entry has a "forget" button; nothing is sent
+anywhere.
+
 **Tokens and matches are stored in plaintext.** Anyone with read access to the database can see
 every link and every match. Hashing organizer tokens would not help here, since the matches sit in
 the same database. Database access is the trust boundary.
