@@ -90,6 +90,9 @@ PW_CHANNEL=chrome pnpm test:e2e         # or use the Chrome already on this mach
   color schemes, plus a keyboard-only pass. Automated checks are a floor: they catch contrast,
   names, roles and structure, not whether the page makes sense.
 - `security.spec.ts` asserts the response headers.
+- `gmail.spec.ts` covers the two ends of connecting Gmail that happen in the browser: leaving for
+  the consent screen with a flow cookie, and coming back cancelled or forged. The suite runs with
+  placeholder Google credentials and intercepts the consent screen, so Google is never contacted.
 
 Each test presents its own `X-Forwarded-For` address. The app rate-limits exchange creation per
 address, and rather than switching that off for tests, the suite behaves like many visitors.

@@ -57,97 +57,100 @@ export function DrawSection({ event }: { readonly event: OrganizerEvent }) {
   });
 
   return (
-    <section
-      id="draw"
-      aria-labelledby="draw-heading"
-      className="on-table relative flex flex-col gap-7 overflow-hidden rounded-panel p-6 sm:p-8"
-    >
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_0%,var(--color-table-raised),transparent_70%)]"
-      />
+    <>
+      <section
+        id="draw"
+        aria-labelledby="draw-heading"
+        className="on-table relative flex flex-col gap-7 overflow-hidden rounded-panel p-6 sm:p-8"
+      >
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_0%,var(--color-table-raised),transparent_70%)]"
+        />
 
-      {total > 0 ? (
-        <ul aria-hidden="true" className="relative flex flex-wrap items-center gap-x-3 gap-y-3.5">
-          {event.participants.slice(0, MAX_SLIPS).map((person, index) => (
-            <li key={person.id}>
-              <TableSlip
-                name={slipLabel(person.name)}
-                seed={person.id}
-                faceDown={isDrawn}
-                order={index}
-              />
-            </li>
-          ))}
-          {total > MAX_SLIPS ? (
-            <li className="text-sm text-ink-soft">and {total - MAX_SLIPS} more</li>
-          ) : null}
-        </ul>
-      ) : null}
+        {total > 0 ? (
+          <ul aria-hidden="true" className="relative flex flex-wrap items-center gap-x-3 gap-y-3.5">
+            {event.participants.slice(0, MAX_SLIPS).map((person, index) => (
+              <li key={person.id}>
+                <TableSlip
+                  name={slipLabel(person.name)}
+                  seed={person.id}
+                  faceDown={isDrawn}
+                  order={index}
+                />
+              </li>
+            ))}
+            {total > MAX_SLIPS ? (
+              <li className="text-sm text-ink-soft">and {total - MAX_SLIPS} more</li>
+            ) : null}
+          </ul>
+        ) : null}
 
-      <div className="relative flex max-w-prose flex-col gap-2">
-        <h2 id="draw-heading" className="text-2xl sm:text-3xl">
-          {isDrawn
-            ? "Names are drawn"
-            : total === 0
-              ? "The table is empty"
-              : total === 1
-                ? "1 name on the table"
-                : `${total} names on the table`}
-        </h2>
-        <p className="text-ink-soft">
+        <div className="relative flex max-w-prose flex-col gap-2">
+          <h2 id="draw-heading" className="text-2xl sm:text-3xl">
+            {isDrawn
+              ? "Names are drawn"
+              : total === 0
+                ? "The table is empty"
+                : total === 1
+                  ? "1 name on the table"
+                  : `${total} names on the table`}
+          </h2>
+          <p className="text-ink-soft">
+            {isDrawn ? (
+              <>
+                Nobody knows who has whom, including you. Drawn{" "}
+                <LocalTime date={event.drawnAt} format="datetime" />.
+              </>
+            ) : (
+              "Each person draws one name, never their own. Once drawn, the slips stay face down for everyone, you included."
+            )}
+          </p>
+        </div>
+
+        {!isDrawn && problem ? (
+          <p role="status" className="relative max-w-prose rounded-control bg-surface px-4 py-3">
+            {problem}
+          </p>
+        ) : null}
+
+        <div className="relative flex flex-wrap gap-2.5">
           {isDrawn ? (
             <>
-              Nobody knows who has whom, including you. Drawn{" "}
-              <LocalTime date={event.drawnAt} format="datetime" />.
+              <Button
+                variant="secondary"
+                icon={<Shuffle aria-hidden="true" className="size-4" />}
+                onClick={() => {
+                  setConfirming("redraw");
+                }}
+              >
+                Redraw
+              </Button>
+              <Button
+                variant="secondary"
+                icon={<RotateCcw aria-hidden="true" className="size-4" />}
+                onClick={() => {
+                  setConfirming("reset");
+                }}
+              >
+                Reset the draw
+              </Button>
             </>
           ) : (
-            "Each person draws one name, never their own. Once drawn, the slips stay face down for everyone, you included."
+            <Button
+              className="px-6"
+              disabled={problem !== null}
+              onClick={() => {
+                setConfirming("draw");
+              }}
+            >
+              Draw names
+            </Button>
           )}
-        </p>
-      </div>
+        </div>
+      </section>
 
-      {!isDrawn && problem ? (
-        <p role="status" className="relative max-w-prose rounded-control bg-surface px-4 py-3">
-          {problem}
-        </p>
-      ) : null}
-
-      <div className="relative flex flex-wrap gap-2.5">
-        {isDrawn ? (
-          <>
-            <Button
-              variant="secondary"
-              icon={<Shuffle aria-hidden="true" className="size-4" />}
-              onClick={() => {
-                setConfirming("redraw");
-              }}
-            >
-              Redraw
-            </Button>
-            <Button
-              variant="secondary"
-              icon={<RotateCcw aria-hidden="true" className="size-4" />}
-              onClick={() => {
-                setConfirming("reset");
-              }}
-            >
-              Reset the draw
-            </Button>
-          </>
-        ) : (
-          <Button
-            className="px-6"
-            disabled={problem !== null}
-            onClick={() => {
-              setConfirming("draw");
-            }}
-          >
-            Draw names
-          </Button>
-        )}
-      </div>
-
+      {/* Outside the tablecloth, so the dialogs use the page's own colors like every other. */}
       <Dialog
         open={confirming === "draw"}
         onClose={close}
@@ -224,7 +227,7 @@ export function DrawSection({ event }: { readonly event: OrganizerEvent }) {
           </>
         }
       />
-    </section>
+    </>
   );
 }
 
