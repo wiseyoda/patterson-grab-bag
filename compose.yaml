@@ -1,0 +1,28 @@
+# Local Postgres for development and tests. Matches the major version used in production.
+#
+#   pnpm db:up      start and wait until healthy
+#   pnpm db:down    stop (data is kept in the named volume)
+#
+# The credentials below are for this throwaway local database only.
+name: grab-bag
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5547:5432"
+    environment:
+      POSTGRES_USER: grab_bag
+      POSTGRES_PASSWORD: grab_bag
+      POSTGRES_DB: grab_bag
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username grab_bag --dbname grab_bag"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db-data:

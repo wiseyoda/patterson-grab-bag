@@ -1,0 +1,406 @@
+import { createCipheriv, randomBytes } from "node:crypto";
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { db } from "@/server/db";
+import { drawEvent } from "@/server/draw";
+import {
+  disconnectGmail,
+  finishGmailConnection,
+  startGmailConnection,
+} from "@/server/gmail/connection";
+import { markInvitedByLink, sendInviteEmails, sendOrganizerLinkEmail } from "@/server/invitations";
+import { openMatch } from "@/server/reveal";
+
+import {
+  createExchange,
+  expectAppError,
+  id,
+  organizerEvent,
+  token,
+  type Exchange,
+} from "./helpers";
+
+/**
+ * A stand-in for Google. Every outbound request made by the code under test lands here, so the
+ * tests can both script Google's answers and inspect exactly what was sent.
+ */
+class FakeGoogle {
+  readonly requests: { url: string; body: string; headers: Headers }[] = [];
+  tokenResponse: { status: number; body: unknown } = { status: 200, body: {} };
+  sendStatusFor: (attempt: number) => number = () => 200;
+  #sends = 0;
+
+  reset(): void {
+    this.requests.length = 0;
+    this.tokenResponse = { status: 200, body: {} };
+    this.sendStatusFor = () => 200;
+    this.#sends = 0;
+  }
+
+  install(): void {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      const body = init?.body instanceof URLSearchParams ? init.body.toString() : String(init?.body ?? "");
+      this.requests.push({ url, body, headers: new Headers(init?.headers) });
+
+      if (url.includes("/token")) {
+        return Response.json(this.tokenResponse.body, { status: this.tokenResponse.status });
+      }
+      if (url.includes("/revoke")) return new Response(null, { status: 200 });
+      if (url.includes("/messages/send")) {
+        const status = this.sendStatusFor(this.#sends++);
+        return Response.json(status === 200 ? { id: "sent" } : { error: { message: "nope" } }, {
+          status,
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+  }
+
+  grant(email = "organizer@gmail.com", scope = "openid email https://www.googleapis.com/auth/gmail.send"): void {
+    const claims = Buffer.from(JSON.stringify({ email, email_verified: true })).toString("base64url");
+    this.tokenResponse = {
+      status: 200,
+      body: {
+        access_token: "access-token",
+        refresh_token: "refresh-token",
+        scope,
+        id_token: `header.${claims}.signature`,
+      },
+    };
+  }
+
+  sentMessages(): { to: string; subject: string; text: string }[] {
+    return this.requests
+      .filter((request) => request.url.includes("/messages/send"))
+      .map((request) => {
+        const { raw } = JSON.parse(request.body) as { raw: string };
+        const mime = Buffer.from(raw, "base64url").toString("utf8");
+        const header = (name: string) => new RegExp(`^${name}: (.*)$`, "m").exec(mime)?.[1] ?? "";
+        const textPart = mime.split("Content-Transfer-Encoding: base64\r\n\r\n")[1]?.split("\r\n--")[0];
+        return {
+          to: header("To"),
+          subject: header("Subject"),
+          text: Buffer.from((textPart ?? "").replace(/\r\n/g, ""), "base64").toString("utf8"),
+        };
+      });
+  }
+}
+
+const google = new FakeGoogle();
+
+async function connect(exchange: Exchange, email?: string): Promise<void> {
+  const start = await startGmailConnection(exchange.adminToken);
+  const state = new URL(start.authorizationUrl).searchParams.get("state");
+  google.grant(email);
+  const outcome = await finishGmailConnection({
+    code: "auth-code",
+    state,
+    error: null,
+    flowCookie: start.flowCookie,
+  });
+  expect(outcome.status).toBe("connected");
+}
+
+beforeEach(() => {
+  google.reset();
+  google.install();
+});
+
+describe("connecting Gmail", () => {
+  it("sends the organizer to Google with PKCE and the narrowest scopes", async () => {
+    const exchange = await createExchange();
+
+    const start = await startGmailConnection(exchange.adminToken);
+
+    const url = new URL(start.authorizationUrl);
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_id: "test-client-id.apps.googleusercontent.com",
+      redirect_uri: "https://grabbag.test/api/auth/gmail/callback",
+      response_type: "code",
+      scope: "openid email https://www.googleapis.com/auth/gmail.send",
+      code_challenge_method: "S256",
+      access_type: "offline",
+    });
+    expect(url.searchParams.get("state")).toMatch(/^[\w-]{32}$/);
+    expect(url.searchParams.get("code_challenge")).toMatch(/^[\w-]{43}$/);
+    // The cookie is opaque: neither the organizer token nor the verifier is readable in it.
+    expect(start.flowCookie).not.toContain(exchange.adminToken);
+    expect(start.flowLifetimeSeconds).toBe(600);
+  });
+
+  it("stores only a sealed refresh token", async () => {
+    const exchange = await createExchange();
+
+    await connect(exchange, "Organizer@Gmail.com");
+
+    const credential = await db().gmailCredential.findFirstOrThrow();
+    expect(credential.gmailAddress).toBe("organizer@gmail.com");
+    expect(credential.refreshTokenCiphertext).toMatch(/^v2\./);
+    expect(credential.refreshTokenCiphertext).not.toContain("refresh-token");
+    expect((await organizerEvent(exchange.adminToken)).gmail).toEqual({
+      state: "connected",
+      address: "organizer@gmail.com",
+    });
+
+    const exchangeRequest = google.requests.find((request) => request.url.includes("/token"));
+    const sent = new URLSearchParams(exchangeRequest?.body);
+    expect(sent.get("grant_type")).toBe("authorization_code");
+    expect(sent.get("code")).toBe("auth-code");
+    expect(sent.get("code_verifier")).toMatch(/^[\w-]{43}$/);
+  });
+
+  it("rejects a callback whose state does not match the cookie", async () => {
+    const exchange = await createExchange();
+    const start = await startGmailConnection(exchange.adminToken);
+
+    const outcome = await finishGmailConnection({
+      code: "auth-code",
+      state: "forged-state",
+      error: null,
+      flowCookie: start.flowCookie,
+    });
+
+    expect(outcome).toEqual({ status: "rejected", reason: "error" });
+    expect(await db().gmailCredential.count()).toBe(0);
+    expect(google.requests).toHaveLength(0);
+  });
+
+  it("rejects a callback with no cookie or a tampered one", async () => {
+    const exchange = await createExchange();
+    const start = await startGmailConnection(exchange.adminToken);
+    const state = new URL(start.authorizationUrl).searchParams.get("state");
+
+    for (const flowCookie of [undefined, "garbage", `${start.flowCookie}x`]) {
+      const outcome = await finishGmailConnection({ code: "c", state, error: null, flowCookie });
+      expect(outcome).toEqual({ status: "rejected", reason: "expired" });
+    }
+  });
+
+  it("gives up politely when the flow took too long or was cancelled", async () => {
+    const exchange = await createExchange();
+    const start = await startGmailConnection(exchange.adminToken);
+    const state = new URL(start.authorizationUrl).searchParams.get("state");
+
+    const cancelled = await finishGmailConnection({
+      code: null,
+      state,
+      error: "access_denied",
+      flowCookie: start.flowCookie,
+    });
+    expect(cancelled).toEqual({
+      status: "failed",
+      adminToken: exchange.adminToken,
+      reason: "cancelled",
+    });
+
+    vi.useFakeTimers({ now: Date.now() + 11 * 60 * 1000, toFake: ["Date"] });
+    try {
+      const late = await finishGmailConnection({
+        code: "c",
+        state,
+        error: null,
+        flowCookie: start.flowCookie,
+      });
+      expect(late).toMatchObject({ status: "failed", reason: "expired" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not connect if the permission to send was left unticked", async () => {
+    const exchange = await createExchange();
+    const start = await startGmailConnection(exchange.adminToken);
+    google.grant("organizer@gmail.com", "openid email");
+
+    const outcome = await finishGmailConnection({
+      code: "c",
+      state: new URL(start.authorizationUrl).searchParams.get("state"),
+      error: null,
+      flowCookie: start.flowCookie,
+    });
+
+    expect(outcome).toMatchObject({ status: "failed", reason: "permission-missing" });
+    expect(await db().gmailCredential.count()).toBe(0);
+  });
+
+  it("disconnects locally and revokes at Google", async () => {
+    const exchange = await createExchange();
+    await connect(exchange);
+
+    await disconnectGmail(exchange.adminToken);
+
+    expect(await db().gmailCredential.count()).toBe(0);
+    const revoke = google.requests.find((request) => request.url.includes("/revoke"));
+    expect(new URLSearchParams(revoke?.body).get("token")).toBe("refresh-token");
+    expect((await organizerEvent(exchange.adminToken)).gmail).toEqual({ state: "disconnected" });
+  });
+});
+
+describe("sending invitations", () => {
+  it("emails everyone who has not opened yet and records it", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await openMatch(token(exchange, "Cy"));
+    await connect(exchange);
+
+    const summary = await sendInviteEmails(exchange.adminToken);
+
+    expect(summary).toEqual({ sent: 2, failed: [] });
+    const messages = google.sentMessages();
+    expect(messages.map((message) => message.to)).toEqual([
+      '"Ada" <ada@example.com>',
+      '"Ben" <ben@example.com>',
+    ]);
+    expect(messages[0]?.subject).toBe("Your match for Test Exchange is ready");
+    expect(messages[0]?.text).toContain(`https://grabbag.test/reveal/${token(exchange, "Ada")}`);
+    // An invitation never says who the recipient is.
+    expect(messages[0]?.text).not.toMatch(/Ben|Cy/);
+
+    const { participants } = await organizerEvent(exchange.adminToken);
+    expect(participants.map((p) => [p.name, p.invitedVia])).toEqual([
+      ["Ada", "EMAIL"],
+      ["Ben", "EMAIL"],
+      ["Cy", null],
+    ]);
+  });
+
+  it("uses one access token for the whole batch", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    google.requests.length = 0;
+
+    await sendInviteEmails(exchange.adminToken);
+
+    expect(google.requests.filter((request) => request.url.includes("/token"))).toHaveLength(1);
+    expect(google.requests.filter((request) => request.url.includes("/send"))).toHaveLength(3);
+  });
+
+  it("resends to one person on request, even after they opened", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await openMatch(token(exchange, "Cy"));
+    await connect(exchange);
+
+    const summary = await sendInviteEmails(exchange.adminToken, [id(exchange, "Cy")]);
+
+    expect(summary.sent).toBe(1);
+    expect(google.sentMessages().map((message) => message.to)).toEqual(['"Cy" <cy@example.com>']);
+  });
+
+  it("carries on past one bad address and reports it", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    google.sendStatusFor = (attempt) => (attempt === 1 ? 400 : 200);
+
+    const summary = await sendInviteEmails(exchange.adminToken);
+
+    expect(summary).toEqual({
+      sent: 2,
+      failed: [{ name: "Ben", reason: "Gmail wouldn't send to this address." }],
+    });
+    const ben = (await organizerEvent(exchange.adminToken)).participants[1];
+    expect(ben?.invitedAt).toBeNull();
+  });
+
+  it("stops and asks to reconnect when Google has revoked access", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    google.tokenResponse = { status: 400, body: { error: "invalid_grant" } };
+
+    const error = await expectAppError(sendInviteEmails(exchange.adminToken), "email-unavailable");
+
+    expect(error.message).toContain("Connect it again");
+    expect(google.sentMessages()).toEqual([]);
+    expect((await organizerEvent(exchange.adminToken)).gmail).toEqual({
+      state: "revoked",
+      address: "organizer@gmail.com",
+    });
+  });
+
+  it("needs a draw, a connection and at least one address", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await expectAppError(sendInviteEmails(exchange.adminToken), "not-drawn");
+
+    await drawEvent(exchange.adminToken);
+    await expectAppError(sendInviteEmails(exchange.adminToken), "email-unavailable");
+
+    await db().participant.updateMany({ data: { email: null } });
+    await expectAppError(sendInviteEmails(exchange.adminToken), "invalid-input");
+  });
+
+  it("re-seals a version 1 token the first time it is used", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    const event = await organizerEvent(exchange.adminToken);
+    // Exactly what migration 0003 leaves behind for a connection made with version 1.
+    const key = Buffer.from(process.env.OAUTH_TOKEN_ENCRYPTION_KEY ?? "", "base64");
+    const iv = randomBytes(16);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const encrypted = cipher.update("legacy-refresh", "utf8", "base64") + cipher.final("base64");
+    await db().gmailCredential.create({
+      data: {
+        eventId: event.id,
+        gmailAddress: "organizer@gmail.com",
+        refreshTokenCiphertext: `v1.${iv.toString("base64")}.${cipher.getAuthTag().toString("base64")}.${encrypted}`,
+      },
+    });
+    google.tokenResponse = { status: 200, body: { access_token: "fresh-access" } };
+
+    await sendInviteEmails(exchange.adminToken);
+
+    const refresh = google.requests.find((request) => request.url.includes("/token"));
+    expect(new URLSearchParams(refresh?.body).get("refresh_token")).toBe("legacy-refresh");
+    expect((await db().gmailCredential.findFirstOrThrow()).refreshTokenCiphertext).toMatch(/^v2\./);
+  });
+});
+
+describe("links the organizer passes along themselves", () => {
+  it("are recorded once, keeping the first time", async () => {
+    const exchange = await createExchange();
+    await drawEvent(exchange.adminToken);
+
+    await markInvitedByLink(exchange.adminToken, id(exchange, "Ada"));
+    const first = (await organizerEvent(exchange.adminToken)).participants[0];
+    await markInvitedByLink(exchange.adminToken, id(exchange, "Ada"));
+    const second = (await organizerEvent(exchange.adminToken)).participants[0];
+
+    expect(first).toMatchObject({ invitedVia: "LINK" });
+    expect(second?.invitedAt).toEqual(first?.invitedAt);
+  });
+
+  it("are ignored before the draw", async () => {
+    const exchange = await createExchange();
+
+    await markInvitedByLink(exchange.adminToken, id(exchange, "Ada"));
+
+    expect((await organizerEvent(exchange.adminToken)).participants[0]?.invitedAt).toBeNull();
+  });
+});
+
+describe("the organizer's own link", () => {
+  it("is emailed from their connected account, a few times an hour at most", async () => {
+    const exchange = await createExchange();
+    await connect(exchange);
+
+    await sendOrganizerLinkEmail(exchange.adminToken, "me@example.com");
+
+    const [message] = google.sentMessages();
+    expect(message?.to).toBe("me@example.com");
+    expect(message?.subject).toBe("Your organizer link for Test Exchange");
+    expect(message?.text).toContain(`https://grabbag.test/admin/${exchange.adminToken}`);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await sendOrganizerLinkEmail(exchange.adminToken, "me@example.com");
+    }
+    await expectAppError(
+      sendOrganizerLinkEmail(exchange.adminToken, "me@example.com"),
+      "rate-limited",
+    );
+  });
+});
