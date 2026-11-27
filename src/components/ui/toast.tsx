@@ -57,7 +57,9 @@ const MAX_CONFIRMATIONS = 3;
  * because nearly all of them are raised by the same action that closes it.
  *
  * Every message area is a live region that exists before anything is put in it, and a message
- * is placed once, which is what lets assistive technology announce it once.
+ * is put in one of them and left there, which is what lets assistive technology announce it
+ * once. The one exception is an error whose dialog is closed while it is still showing: it
+ * moves to the page instead of vanishing with the dialog.
  */
 export function ToastProvider({ children }: { readonly children: ReactNode }) {
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
@@ -75,6 +77,13 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
       const id = nextId.current++;
       const dialog = tone === "error" ? (openDialogs.current.at(-1) ?? null) : null;
       setToasts((current) => {
+        // The same failure, again, in the same place: saying it twice adds nothing, and a
+        // person retrying on a dead connection would otherwise bury the page in copies.
+        const alreadySaid = current.some(
+          (toast) => toast.tone === "error" && toast.message === message && toast.dialog === dialog,
+        );
+        if (tone === "error" && alreadySaid) return current;
+
         const next = [...current, { id, tone, message, dialog }];
         // Older confirmations make way for newer ones. An error is never pushed out.
         const confirmations = next.filter((toast) => toast.tone === "success");

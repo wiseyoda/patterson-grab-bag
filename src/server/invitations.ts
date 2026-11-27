@@ -45,10 +45,11 @@ export interface InviteEmailSummary {
 
 /**
  * How long a batch keeps starting new sends, measured from the start of the request. A request
- * has two minutes (`maxDuration` on the organizer page). The last send to start may take twenty
- * seconds and recording it may wait twenty-five for the event lock, which still ends in time.
+ * has 120 seconds (`maxDuration` on the organizer page). The last send to start may take 20, and
+ * recording it up to 50 (two attempts, each of which may wait 10 for the event lock and run for
+ * 15): 45 + 20 + 50 leaves the request five seconds to answer in the very worst case.
  */
-const BATCH_TIME_BUDGET_MS = 60_000;
+const BATCH_TIME_BUDGET_MS = 45_000;
 
 /** Emails invitations from the organizer's connected Gmail account. */
 export async function sendInviteEmails(
@@ -153,6 +154,10 @@ async function sendBatch(
     // The email has gone, whatever happens next: it counts as sent from here on.
     sent++;
     const recorded = await recordInvitation(event.id, participant.id);
+    if (recorded === "exchange-deleted") {
+      stoppedBecause = "The exchange was deleted while invitations were being sent.";
+      break;
+    }
     if (recorded === "draw-was-reset") {
       stoppedBecause =
         "The draw was reset while invitations were being sent, so sending stopped. Draw names again, then send them to everyone.";
@@ -194,7 +199,7 @@ function audienceFilter(audience: InviteAudience) {
 async function recordInvitation(
   eventId: string,
   participantId: string,
-): Promise<"recorded" | "draw-was-reset" | "not-saved"> {
+): Promise<"recorded" | "draw-was-reset" | "exchange-deleted" | "not-saved"> {
   for (const attempt of [1, 2]) {
     try {
       return await withEventLock({ eventId }, async (tx, event) => {
@@ -206,8 +211,8 @@ async function recordInvitation(
         return "recorded";
       });
     } catch (error) {
-      // The exchange was deleted mid-batch: there is nothing left to send for.
-      if (error instanceof AppError) return "draw-was-reset";
+      // The only expected failure here is the lock finding no exchange: deleted mid-batch.
+      if (error instanceof AppError) return "exchange-deleted";
       log.error("invite.record.failed", error, { eventId, participantId, attempt });
     }
   }

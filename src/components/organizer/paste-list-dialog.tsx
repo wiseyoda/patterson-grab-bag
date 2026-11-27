@@ -51,7 +51,9 @@ function PasteListForm({ adminToken, onClose }: Omit<PasteListDialogProps, "open
           : "";
       toast.success(`${added}.${skipped}`);
       if (result.notAdded.length > 0) {
+        // Stay open: the message appears here, beside the list it is about.
         toast.error(`Couldn't add ${result.notAdded.join(", ")}. Add them one at a time instead.`);
+        return;
       }
       onClose();
     },

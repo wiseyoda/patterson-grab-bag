@@ -309,7 +309,7 @@ asked to reconnect. One bad address does not stop the batch; the summary names w
 
 A batch is built to be repeated. Its default audience is everyone who has not been sent a link,
 each email is recorded and counted against the daily limit as it goes, and a batch stops
-starting new sends a minute into the request so that it finishes inside it. Whatever interrupts
+starting new sends 45 seconds into the request so that it finishes inside it. Whatever interrupts
 it, the organizer is told how far it got, and pressing the button again sends only what is
 still owed. An exchange runs one batch at a time: the second of two simultaneous presses is
 refused, because both would otherwise read the same list and email everyone on it twice.
