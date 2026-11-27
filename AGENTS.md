@@ -43,8 +43,8 @@ pnpm format             # Prettier
 - Any operation that changes an exchange runs inside `withEventLock` (`src/server/event-lock.ts`).
 - Validate at the edge with a schema from `src/domain/schemas.ts`; services take clean, typed input.
 - Expected failures throw `AppError` with a message written for the person; let the rest propagate.
-- Read `process.env` only in `src/server/env.ts`. New variables are documented in
-  `docs/CONFIGURATION.md`.
+- Read `process.env` only in `src/server/env.ts` (`src/proxy.ts` reads `NODE_ENV`, nothing
+  else). New variables are documented in `docs/CONFIGURATION.md`.
 - Colors and fonts come from the tokens in `src/app/globals.css`. Tailwind's stock palette is
   removed on purpose. The handwriting font is for names on slips only.
 - No `any`, no `!` assertions, American spelling, sentence case in the interface.

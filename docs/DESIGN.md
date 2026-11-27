@@ -92,7 +92,8 @@ font service at runtime.
   dialogs, toasts.
 - **Width.** The organizer page is one column at `48rem`. It is a list and a few actions; a
   second column would only add travel.
-- **Touch targets** are at least 44 by 44 pixels for primary controls.
+- **Touch targets.** Buttons and fields are 44 pixels tall. The compact controls inside list rows
+  are 36, with space around them.
 
 ## Motion
 
