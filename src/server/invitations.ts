@@ -6,6 +6,7 @@ import { plainDateFromUtcDate } from "@/domain/plain-date";
 import { adminUrl, revealUrl } from "./app-url";
 import { db } from "./db";
 import { AppError, notFound } from "./errors";
+import { withEventLock } from "./event-lock";
 import { openGmailSession } from "./gmail/connection";
 import { GoogleApiError } from "./gmail/google";
 import { renderInviteEmail, renderOrganizerLinkEmail } from "./gmail/templates";
@@ -80,10 +81,7 @@ export async function sendInviteEmails(
         { address: participant.email, name: participant.name },
         renderInviteEmail(context),
       );
-      await db().participant.update({
-        where: { id: participant.id },
-        data: { invitedAt: new Date(), invitedVia: "EMAIL" },
-      });
+      if (!(await recordEmailInvitation(event.id, participant.id))) throw drawWasReset(sent);
       sent++;
     } catch (error) {
       // Losing Gmail access fails every remaining send too, so stop and report that instead.
@@ -104,20 +102,43 @@ export async function sendInviteEmails(
 }
 
 /**
+ * Marks one emailed invitation, unless the draw was reset while the email was going out.
+ *
+ * A batch takes seconds and a reset can land in the middle of it. Recording under the event lock
+ * keeps the rule that nobody is "invited" before a draw; the caller stops the batch on `false`,
+ * so at most the one email already in flight goes out after a reset.
+ */
+function recordEmailInvitation(eventId: string, participantId: string): Promise<boolean> {
+  return withEventLock({ eventId }, async (tx, event) => {
+    if (!event.drawnAt) return false;
+    await tx.participant.updateMany({
+      where: { id: participantId, eventId },
+      data: { invitedAt: new Date(), invitedVia: "EMAIL" },
+    });
+    return true;
+  });
+}
+
+function drawWasReset(sent: number): AppError {
+  const alreadyOut =
+    sent === 0 ? "" : sent === 1 ? " One email had gone out." : ` ${sent} emails had gone out.`;
+  return new AppError(
+    "not-drawn",
+    `The draw was reset while invitations were being sent, so sending stopped.${alreadyOut} Draw names again, then send them to everyone.`,
+  );
+}
+
+/**
  * Records that the organizer passed a participant's link along themselves. Does nothing if the
  * participant has already been invited, so the first invitation's time is kept.
  */
 export async function markInvitedByLink(adminToken: string, participantId: string): Promise<void> {
-  const event = await db().event.findUnique({
-    where: { adminToken },
-    select: { id: true, drawnAt: true },
-  });
-  if (!event) throw notFound("exchange");
-  if (!event.drawnAt) return;
-
-  await db().participant.updateMany({
-    where: { id: participantId, eventId: event.id, invitedAt: null },
-    data: { invitedAt: new Date(), invitedVia: "LINK" },
+  await withEventLock({ adminToken }, async (tx, event) => {
+    if (!event.drawnAt) return;
+    await tx.participant.updateMany({
+      where: { id: participantId, eventId: event.id, invitedAt: null },
+      data: { invitedAt: new Date(), invitedVia: "LINK" },
+    });
   });
 }
 

@@ -3,7 +3,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "@/server/db";
-import { drawEvent } from "@/server/draw";
+import { drawEvent, resetDraw } from "@/server/draw";
 import {
   disconnectGmail,
   finishGmailConnection,
@@ -29,12 +29,15 @@ class FakeGoogle {
   readonly requests: { url: string; body: string; headers: Headers }[] = [];
   tokenResponse: { status: number; body: unknown } = { status: 200, body: {} };
   sendStatusFor: (attempt: number) => number = () => 200;
+  /** Runs while a send is in flight, to stage something happening in the middle of a batch. */
+  duringSend: (attempt: number) => Promise<void> = () => Promise.resolve();
   #sends = 0;
 
   reset(): void {
     this.requests.length = 0;
     this.tokenResponse = { status: 200, body: {} };
     this.sendStatusFor = () => 200;
+    this.duringSend = () => Promise.resolve();
     this.#sends = 0;
   }
 
@@ -58,9 +61,11 @@ class FakeGoogle {
       }
       return new Response(null, { status: 404 });
     };
-    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-      Promise.resolve(respond(input, init)),
-    );
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.includes("/messages/send")) await this.duringSend(this.#sends);
+      return respond(input, init);
+    });
   }
 
   grant(
@@ -335,6 +340,27 @@ describe("sending invitations", () => {
     });
   });
 
+  it("stops, and leaves nobody marked as invited, if the draw is reset mid-batch", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy", "Dee"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    // The reset lands while the second email is on its way to Google.
+    google.duringSend = async (attempt) => {
+      if (attempt === 1) await resetDraw(exchange.adminToken);
+    };
+
+    const error = await expectAppError(sendInviteEmails(exchange.adminToken), "not-drawn");
+
+    expect(error.message).toContain("One email had gone out.");
+    // Ben's was already in flight; Cy's and Dee's were never attempted.
+    expect(google.sentMessages()).toHaveLength(2);
+    const event = await organizerEvent(exchange.adminToken);
+    expect(event.drawnAt).toBeNull();
+    expect(event.participants.map((p) => [p.invitedAt, p.invitedVia])).toEqual(
+      Array.from({ length: 4 }, () => [null, null]),
+    );
+  });
+
   it("needs a draw, a connection and at least one address", async () => {
     const exchange = await createExchange(["Ada", "Ben", "Cy"]);
     await expectAppError(sendInviteEmails(exchange.adminToken), "not-drawn");
@@ -384,6 +410,20 @@ describe("links the organizer passes along themselves", () => {
 
     expect(first).toMatchObject({ invitedVia: "LINK" });
     expect(second?.invitedAt).toEqual(first?.invitedAt);
+  });
+
+  it("cannot slip in beside a reset", async () => {
+    const exchange = await createExchange();
+    await drawEvent(exchange.adminToken);
+
+    for (let round = 0; round < 15; round++) {
+      await Promise.all([
+        resetDraw(exchange.adminToken),
+        markInvitedByLink(exchange.adminToken, id(exchange, "Ada")),
+      ]);
+      expect((await organizerEvent(exchange.adminToken)).participants[0]?.invitedAt).toBeNull();
+      await drawEvent(exchange.adminToken);
+    }
   });
 
   it("are ignored before the draw", async () => {

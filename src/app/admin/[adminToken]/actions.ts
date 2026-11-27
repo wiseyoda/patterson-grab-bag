@@ -72,7 +72,7 @@ export async function deleteEventAction(
   confirmation: string,
 ): Promise<ActionResult> {
   return runAction("event.delete", async () => {
-    if (confirmation.trim().toLowerCase() !== "delete") {
+    if (typeof confirmation !== "string" || confirmation.trim().toLowerCase() !== "delete") {
       throw new AppError("invalid-input", 'Type "delete" to confirm.');
     }
     await deleteEvent(parseToken(adminToken));

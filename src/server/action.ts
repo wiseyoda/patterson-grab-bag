@@ -19,6 +19,7 @@ import { log } from "./logger";
  */
 
 const UNEXPECTED = "Something went wrong on our side. Please try again.";
+const INVALID_REQUEST = "That request wasn't understood. Reload the page and try again.";
 
 /** Rejects anything that is not shaped like one of our tokens before it reaches the database. */
 export function parseToken(value: unknown): string {
@@ -47,6 +48,11 @@ export async function runFormAction<Schema extends z.ZodType>(
   formData: FormData,
   work: (input: z.output<Schema>) => Promise<string | undefined>,
 ): Promise<FormState> {
+  // The type is a promise the caller made, not a fact: anything can be posted to an action.
+  if (!(formData instanceof FormData)) {
+    return { status: "error", message: INVALID_REQUEST, fieldErrors: {}, values: {} };
+  }
+
   const values: Record<string, string> = {};
   for (const [key, value] of formData.entries()) {
     // Next.js adds its own "$ACTION_…" bookkeeping fields; only text the person typed matters.
