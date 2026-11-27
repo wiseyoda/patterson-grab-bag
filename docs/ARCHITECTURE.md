@@ -53,6 +53,8 @@ services by integration tests against a real database.
 Reading and writing take different paths.
 
 **Reading.** A page is a Server Component. It calls a service, gets a view model, and renders.
+The organizer's view model is built by a query that does not select who drew whom, so there is
+nothing for the page to leak.
 
 ```
 GET /admin/<token>  ->  page.tsx  ->  getOrganizerEvent(token)  ->  Prisma  ->  Postgres
@@ -131,15 +133,15 @@ erDiagram
 
 ### Invariants
 
-| Invariant                                                                 | Enforced by                                                                      |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Each participant receives at most one gift                                | Unique index on `Participant.recipientId`                                        |
-| Nobody gives to themselves                                                | `CHECK ("recipientId" <> "id")`, and the draw algorithm                          |
-| While an event is drawn, every participant has a recipient                | `src/server/draw.ts` (all writes happen in one transaction under the event lock) |
-| Before the draw, nobody has a recipient, an invitation or an opened match | `resetDraw`, and migration 0003 for data carried over from version 1             |
-| An exclusion is stored once per pair                                      | `CHECK ("participantAId" < "participantBId")` plus a unique index                |
-| The roster and exclusions do not change while drawn                       | `participants.ts` and `exclusions.ts` check `drawnAt` under the event lock       |
-| Names are unique within an exchange, ignoring case                        | `participants.ts`, under the event lock                                          |
+| Invariant                                                                 | Enforced by                                                                                                                                   |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Each participant receives at most one gift                                | Unique index on `Participant.recipientId`                                                                                                     |
+| Nobody gives to themselves                                                | `CHECK ("recipientId" <> "id")`, and the draw algorithm                                                                                       |
+| While an event is drawn, every participant has a recipient                | `src/server/draw.ts` (all writes happen in one transaction under the event lock)                                                              |
+| Before the draw, nobody has a recipient, an invitation or an opened match | `resetDraw` clears them, `invitations.ts` records under the event lock, and migration 0003 does the same for data carried over from version 1 |
+| An exclusion is stored once per pair                                      | `CHECK ("participantAId" < "participantBId")` plus a unique index                                                                             |
+| The roster and exclusions do not change while drawn                       | `participants.ts` and `exclusions.ts` check `drawnAt` under the event lock                                                                    |
+| Names are unique within an exchange, ignoring case                        | `participants.ts`, under the event lock                                                                                                       |
 
 A participant's status ("not sent", "sent", "opened") is not stored. It is derived from
 `invitedAt` and `revealedAt` by `participantStatus` in `src/domain`, so it cannot drift out of
@@ -182,45 +184,68 @@ recipient; on the other, the people nobody gives to yet. An edge joins a giver t
 they are different people and not excluded from each other. For a first draw both sides are
 everyone. For a redraw, kept matches are removed from both sides first.
 
-**Picking a matching fairly.** The function shuffles the recipients uniformly (Fisher-Yates with a
-cryptographically strong, unbiased random source) and accepts the shuffle if every pairing is
-allowed. Because each candidate is uniform over all pairings, the first accepted one is uniform
-over all _valid_ pairings: the same fairness as names out of a hat. With no exclusions about 37%
-of shuffles are accepted (the classic derangement probability, 1/e), so this usually takes two or
-three attempts.
+**Knowing when it is impossible.** Before anything random happens, Kuhn's matching algorithm runs
+once, deterministically, to decide whether any solution exists. That is why the function never
+loops forever, never reports "impossible" for a solvable draw, and can tell the organizer _why_ a
+draw cannot happen ("Ada is kept apart from everyone they could give to") before they press the
+button.
 
-**When the rules are tight.** If no shuffle is accepted in 500 attempts, the function falls back to
-a randomized Kuhn's algorithm (augmenting paths over shuffled inputs). It always finds a matching
-when one exists, at the cost of not being perfectly uniform. The result records which strategy was
-used, and the server logs it.
+**Picking a matching fairly.** Three strategies, tried in order. The first two make every valid
+arrangement exactly equally likely, which is the fairness of names out of a hat.
 
-**Knowing when it is impossible.** Before sampling, the same matching algorithm runs once without
-randomness to decide whether any solution exists. That is why the function never loops forever,
-never reports "impossible" for a solvable draw, and can tell the organizer _why_ a draw cannot
-happen ("Ada is kept apart from everyone they could give to") before they press the button.
+| Strategy               | Used when                                                     | How                                                                                                                                                                                                                                     | Uniform |
+| ---------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 1. Rejection sampling  | Always first                                                  | Deal recipients to givers with a uniform shuffle (Fisher-Yates, cryptographically strong and unbiased) and keep the first deal that breaks no rule. A deal is abandoned at its first bad pair, which changes the cost and not the odds. | Yes     |
+| 2. Exact sampling      | Step 1 kept failing, and at most 18 people need a recipient   | Count the valid arrangements outright by dynamic programming over subsets of recipients, then pick one of them by number.                                                                                                               | Yes     |
+| 3. Randomized matching | Step 1 kept failing, and more than 18 people need a recipient | Kuhn's algorithm over shuffled inputs. Always finds an arrangement, but some are likelier than others.                                                                                                                                  | No      |
+
+With no exclusions about 37% of deals are accepted (the classic derangement probability, 1/e), so
+step 1 usually takes two or three tries. Tight rules lower that figure, and how the draw copes
+depends on the size of the group:
+
+- **Up to 18 people** are always drawn uniformly: step 1 gets a short try and step 2 is exact
+  however tight the rules are. Fourteen people who may each give only to the next (one valid
+  arrangement in 87 billion) is found at once.
+- **Larger groups** give step 1 four million placements before giving up. Five households of six
+  who must not draw within their own, or three households of ten, are drawn uniformly in well
+  under a second.
+- **Step 3 is the one exception to uniformity**, and it takes both conditions at once: more than
+  18 people _and_ rules that leave fewer than roughly one valid deal in a million. Two households
+  of twelve or more who may only draw across are the practical example. There is little
+  randomness to be had in such a draw anyway, and the result records which strategy produced it,
+  which the server logs.
 
 The properties are checked by `fast-check` against a brute-force enumeration of every valid
 assignment for groups of up to seven: the result never breaks a rule, the function fails exactly
-when no assignment exists, kept matches are preserved, and over thousands of runs every valid
-arrangement turns up about equally often.
+when no assignment exists, and kept matches are preserved. Uniformity is measured for both
+uniform strategies separately, over thousands of draws each.
 
 The server adds one more guard. `listViolations` re-checks the finished assignment immediately
 before it is written, and the write is refused if it reports anything.
 
 ## Concurrency
 
-Every operation that changes an exchange runs inside `withEventLock` (`src/server/event-lock.ts`):
-a transaction that first takes a `SELECT … FOR UPDATE` row lock on the event.
+Whatever changes the roster, the exclusions, the draw, or the record of who has been sent and
+who has opened a link runs inside `withEventLock` (`src/server/event-lock.ts`): a transaction that
+first takes a `SELECT … FOR UPDATE` row lock on the event.
 
-This serializes changes per exchange, which is what makes the invariants above cheap to keep:
+This serializes those changes per exchange, which is what makes the invariants above cheap to
+keep:
 
 - Two "Draw names" requests arriving together run one after the other; the second sees the event
   already drawn and is refused. (Tested: `draw.test.ts`, "runs once when two draws arrive at the
   same moment".)
 - A participant cannot be added half-way through a draw.
 - A match cannot be opened in the middle of a redraw that would have changed it (see below).
+- A batch of invitation emails that is overtaken by a reset stops, and marks nobody as sent in
+  an exchange that is back in setup. (Tested: `gmail.test.ts`, "stops, and leaves nobody marked
+  as invited, if the draw is reset mid-batch".)
 
 Different exchanges never wait on each other. Reads take no locks.
+
+A few writes deliberately stay outside the lock, because each is a single statement that no
+invariant depends on: saving a wishlist's text, storing or removing the Gmail connection, and
+deleting the whole exchange.
 
 ## Opening a match
 
@@ -233,6 +258,8 @@ This is the one path where a match leaves the server, so it is deliberately narr
    `POST`), which calls `openMatch`.
 3. `openMatch` takes the event lock, reads the recipient, sets `revealedAt` if this is the first
    time, and returns the recipient's name and current wishlist.
+4. Folding the slip back up discards the name in the browser. Unfolding asks the server again, so
+   a page left open through a redraw or a reset cannot show a name that is no longer true.
 
 Two consequences follow from this shape:
 
@@ -278,6 +305,11 @@ nothing to replay: the cookie is single use and expires in ten minutes.
 short-lived access token, then one `messages.send` call per recipient. Access tokens are never
 stored. If Google rejects the refresh token, the credential is marked revoked and the organizer is
 asked to reconnect. One bad address does not stop the batch; the summary names who was missed.
+
+A batch is built to be repeated. Its default audience is everyone who has not been sent a link,
+each email is recorded and counted against the daily limit as it goes, and a batch stops
+starting new sends after ninety seconds so that it always finishes inside the request. Whatever
+interrupts it, pressing the button again sends only what is still owed.
 
 Messages are built by `src/server/gmail/mime.ts`, which strips line breaks from every header value
 (no header injection) and encodes non-ASCII text as RFC 2047 words. The HTML body is produced by

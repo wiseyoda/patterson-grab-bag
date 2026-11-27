@@ -6,6 +6,7 @@ import { db } from "./db";
 import { AppError, notFound } from "./errors";
 import { withEventLock } from "./event-lock";
 import { log } from "./logger";
+import { enforceRateLimit, RATE_LIMITS } from "./rate-limit";
 
 /**
  * The participant's side: their private page, opening their match, and their wishlist.
@@ -121,9 +122,14 @@ export async function openMatch(accessToken: string): Promise<Match> {
 
 /** Saves the participant's own gift hints. Only the person who drew them will see these. */
 export async function saveWishlist(accessToken: string, wishlist: string | null): Promise<void> {
-  const { count } = await db().participant.updateMany({
+  const participant = await db().participant.findUnique({
     where: { accessToken },
-    data: { wishlist },
+    select: { id: true },
   });
-  if (count === 0) throw notFound("link");
+  if (!participant) throw notFound("link");
+
+  // Counted per participant, and only once the link is known to be real: a made-up token costs
+  // one indexed lookup and leaves nothing behind.
+  await enforceRateLimit(RATE_LIMITS.wishlist, participant.id);
+  await db().participant.update({ where: { id: participant.id }, data: { wishlist } });
 }

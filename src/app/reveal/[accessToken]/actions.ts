@@ -5,7 +5,6 @@ import { refresh } from "next/cache";
 import { wishlistSchema } from "@/domain/schemas";
 import type { ActionResult, FormState } from "@/lib/action-result";
 import { parseToken, runAction, runFormAction } from "@/server/action";
-import { enforceRateLimit, RATE_LIMITS } from "@/server/rate-limit";
 import { openMatch, saveWishlist, type Match } from "@/server/reveal";
 
 /**
@@ -28,9 +27,7 @@ export async function saveWishlistAction(
   formData: FormData,
 ): Promise<FormState> {
   return runFormAction("wishlist.save", wishlistSchema, formData, async ({ wishlist }) => {
-    const token = parseToken(accessToken);
-    await enforceRateLimit(RATE_LIMITS.wishlist, token);
-    await saveWishlist(token, wishlist);
+    await saveWishlist(parseToken(accessToken), wishlist);
     // React resets a form to its default values once its action finishes. Refreshing makes the
     // saved text the new default, so the field keeps showing what was just typed.
     refresh();

@@ -3,8 +3,14 @@
 import { Copy, Link2, Mail, MessageSquare, Share2 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { markInvitedAction, sendInvitesAction } from "@/app/admin/[adminToken]/actions";
+import {
+  clearInvitationAction,
+  markInvitedAction,
+  sendInvitesAction,
+} from "@/app/admin/[adminToken]/actions";
+import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { LocalTime } from "@/components/ui/local-time";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { firstName } from "@/domain/contact";
@@ -25,6 +31,10 @@ interface SendLinkDialogProps {
 /**
  * Every way to get one person their private link: text, email, the phone's share sheet, or a
  * plain copy. Whichever is used, the person is marked as sent.
+ *
+ * For everything but Gmail, the app only knows the organizer reached for a way of sending: a
+ * text can be abandoned in the composer. So the dialog says what it recorded and offers to take
+ * it back.
  */
 export function SendLinkDialog({ event, origin, person, open, onClose }: SendLinkDialogProps) {
   return (
@@ -65,6 +75,7 @@ function SendOptions({ event, origin, person, onClose }: SendOptionsProps) {
   const name = firstName(person.name);
 
   const [markSent] = useAction(markInvitedAction.bind(null, event.adminToken));
+  const [markNotSent, clearing] = useAction(clearInvitationAction.bind(null, event.adminToken));
   const [emailViaGmail, emailing] = useAction(
     sendInvitesAction.bind(null, event.adminToken),
     (summary) => {
@@ -162,6 +173,24 @@ function SendOptions({ event, origin, person, onClose }: SendOptionsProps) {
           onUse={() => void copy(link, "Link copied")}
         />
       </ul>
+
+      {person.invitedAt && !person.revealedAt ? (
+        <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-ink-soft">
+          <span>
+            Marked as sent <LocalTime date={person.invitedAt} />.
+          </span>
+          <Button
+            variant="quiet"
+            size="sm"
+            pending={clearing}
+            onClick={() => {
+              markNotSent(person.id);
+            }}
+          >
+            It didn&rsquo;t go: mark as not sent
+          </Button>
+        </p>
+      ) : null}
     </div>
   );
 }

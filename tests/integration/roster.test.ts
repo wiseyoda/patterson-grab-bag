@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { LIMITS } from "@/domain/limits";
 import { participantDetailsSchema } from "@/domain/schemas";
+import { db } from "@/server/db";
 import { drawEvent } from "@/server/draw";
 import { addExclusion, removeExclusion } from "@/server/exclusions";
 import {
@@ -39,6 +40,29 @@ describe("roster", () => {
     expect(error.message).toBe(
       "ada is already on the list. Add a last name or an initial to tell two people apart.",
     );
+  });
+
+  it("lets a person be corrected even if an older exchange holds two names alike", async () => {
+    // Version 1 allowed "Ann" and "ann" side by side, and upgraded exchanges keep them.
+    const exchange = await createExchange(["Ann", "Bo", "Cy"]);
+    await db().participant.update({ where: { id: id(exchange, "Bo") }, data: { name: "ann" } });
+    const details = (name: string) =>
+      participantDetailsSchema.parse({ name, email: "new@example.com", phone: "" });
+
+    await updateParticipant(exchange.adminToken, id(exchange, "Ann"), details("Ann"));
+    await updateParticipant(exchange.adminToken, id(exchange, "Ann"), details("ANN"));
+
+    // Nobody new may take the name, though.
+    await expectAppError(
+      updateParticipant(exchange.adminToken, id(exchange, "Cy"), details("Ann")),
+      "conflict",
+    );
+    const { participants } = await organizerEvent(exchange.adminToken);
+    expect(participants.map((p) => [p.name, p.email])).toEqual([
+      ["ANN", "new@example.com"],
+      ["ann", "bo@example.com"],
+      ["Cy", "cy@example.com"],
+    ]);
   });
 
   it("imports a list and skips names that are already there", async () => {

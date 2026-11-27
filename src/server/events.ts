@@ -96,8 +96,6 @@ export async function getOrganizerEvent(adminToken: string): Promise<OrganizerEv
           invitedAt: true,
           invitedVia: true,
           revealedAt: true,
-          // Read only to work out whether a redraw is possible. Never returned.
-          recipientId: true,
         },
       },
       exclusions: {
@@ -109,16 +107,6 @@ export async function getOrganizerEvent(adminToken: string): Promise<OrganizerEv
   });
   if (!event) return null;
 
-  const isDrawn = event.drawnAt !== null;
-  const keep = new Map<string, string>();
-  if (isDrawn) {
-    for (const participant of event.participants) {
-      if (participant.revealedAt && participant.recipientId) {
-        keep.set(participant.id, participant.recipientId);
-      }
-    }
-  }
-
   return {
     id: event.id,
     adminToken: event.adminToken,
@@ -128,22 +116,39 @@ export async function getOrganizerEvent(adminToken: string): Promise<OrganizerEv
     rules: event.rules,
     drawnAt: event.drawnAt,
     createdAt: event.createdAt,
-    participants: event.participants.map(
-      ({ wishlist, recipientId: _recipientId, ...participant }): OrganizerParticipant => ({
-        ...participant,
-        hasWishlist: wishlist !== null,
-      }),
-    ),
+    participants: event.participants.map(({ wishlist, ...participant }): OrganizerParticipant => ({
+      ...participant,
+      hasWishlist: wishlist !== null,
+    })),
     exclusions: event.exclusions,
-    drawProblem: findDrawProblem({
-      participants: event.participants.map((participant) => participant.id),
-      exclusions: event.exclusions.map(
-        (exclusion) => [exclusion.participantAId, exclusion.participantBId] as const,
-      ),
-      keep,
-    }),
+    drawProblem: event.drawnAt
+      ? redrawProblem(event.participants)
+      : findDrawProblem({
+          participants: event.participants.map((participant) => participant.id),
+          exclusions: event.exclusions.map(
+            (exclusion) => [exclusion.participantAId, exclusion.participantBId] as const,
+          ),
+        }),
     gmail: gmailStatus(event.gmailCredential),
   };
+}
+
+/**
+ * Whether a redraw is possible, worked out without looking at a single match.
+ *
+ * It does not need them. The matches in place already satisfy every rule (the roster and the
+ * exclusions are frozen while drawn), so they are themselves a valid outcome of any redraw. A
+ * redraw can only be pointless: when everyone has opened their slip, every match is kept.
+ *
+ * Keeping matches out of this query is what makes the organizer's blindness structural: the
+ * view is assembled from data that does not include who drew whom.
+ */
+function redrawProblem(
+  participants: readonly { readonly revealedAt: Date | null }[],
+): DrawProblem | null {
+  return participants.every((participant) => participant.revealedAt !== null)
+    ? { kind: "nothing-to-draw" }
+    : null;
 }
 
 export async function updateEvent(adminToken: string, details: EventDetails): Promise<void> {

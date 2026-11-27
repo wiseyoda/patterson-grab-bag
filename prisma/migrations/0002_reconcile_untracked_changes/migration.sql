@@ -6,8 +6,6 @@
 -- these objects and builds them on a fresh one. Either way the history and the schema agree
 -- again before 0003 reshapes the model.
 
-BEGIN;
-
 ALTER TABLE "Participant" ADD COLUMN IF NOT EXISTS "phone" TEXT;
 
 CREATE TABLE IF NOT EXISTS "GmailCredential" (
@@ -62,4 +60,3 @@ CREATE UNIQUE INDEX IF NOT EXISTS "OAuthState_state_key" ON "OAuthState"("state"
 CREATE INDEX IF NOT EXISTS "OAuthState_state_idx" ON "OAuthState"("state");
 CREATE INDEX IF NOT EXISTS "OAuthState_expiresAt_idx" ON "OAuthState"("expiresAt");
 
-COMMIT;

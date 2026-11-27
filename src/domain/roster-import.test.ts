@@ -1,6 +1,8 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { parseRoster } from "./roster-import";
+import { participantDetailsSchema } from "./schemas";
 
 describe("parseRoster", () => {
   it("reads a spreadsheet paste with a header row", () => {
@@ -90,5 +92,36 @@ describe("parseRoster", () => {
 
   it("returns nothing for empty input", () => {
     expect(parseRoster("  \n\n")).toEqual({ entries: [], notices: [] });
+  });
+
+  it("only ever offers entries the server will accept, whatever is pasted", () => {
+    // The preview in the dialog is this parser's output, and the server validates each entry
+    // again with the participant schema. If the two disagreed, a person shown in the preview
+    // would not be added.
+    const line = fc.oneof(
+      fc.string({ maxLength: 90 }),
+      fc
+        .tuple(
+          fc.string({ maxLength: 70 }),
+          fc.constantFrom(",", "\t", ";", "  ", " <", " "),
+          fc.oneof(fc.emailAddress(), fc.string({ maxLength: 30 })),
+          fc.constantFrom("", ">", ", 412-555-0139", "\t+44 20 7946 0958", ", 12"),
+        )
+        .map((parts) => parts.join("")),
+    );
+
+    fc.assert(
+      fc.property(fc.array(line, { maxLength: 12 }), (lines) => {
+        for (const entry of parseRoster(lines.join("\n")).entries) {
+          const checked = participantDetailsSchema.safeParse({
+            name: entry.name,
+            email: entry.email ?? "",
+            phone: entry.phone ?? "",
+          });
+          expect(checked.success ? checked.data : checked.error.issues).toEqual(entry);
+        }
+      }),
+      { numRuns: 1_500 },
+    );
   });
 });

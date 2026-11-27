@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarDays, Wallet } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { openMatchAction } from "@/app/reveal/[accessToken]/actions";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { formatPlainDate } from "@/domain/plain-date";
 import { useAction } from "@/lib/use-action";
 import type { Match, ParticipantView } from "@/server/reveal";
 
-import { FoldingSlip } from "./folding-slip";
+import { FOLD_DURATION_MS, FoldingSlip } from "./folding-slip";
 import { WishlistEditor } from "./wishlist-editor";
 
 interface RevealExperienceProps {
@@ -22,9 +22,11 @@ interface RevealExperienceProps {
 /**
  * A participant's private page.
  *
- * The page arrives without the match in it. It is fetched only when the participant asks for
- * it, and is hidden again whenever they fold the slip back up, so the page can be left open or
- * revisited at the party without giving anything away.
+ * The page arrives without the match in it. It is fetched each time the participant unfolds
+ * their slip, and dropped again once they fold it back up, so the page can be left open or
+ * revisited at the party without giving anything away: a folded slip has no name in it for a
+ * screen reader, a search or a copy to find. Asking every time also means a slip left open
+ * through a redraw never shows a name that has since changed.
  */
 export function RevealExperience({ accessToken, view }: RevealExperienceProps) {
   const [match, setMatch] = useState<Match | null>(null);
@@ -33,6 +35,17 @@ export function RevealExperience({ accessToken, view }: RevealExperienceProps) {
     setMatch(result);
     setIsOpen(true);
   });
+
+  // Hold on to the name only until the paper has finished folding over it.
+  useEffect(() => {
+    if (isOpen || !match) return;
+    const timer = setTimeout(() => {
+      setMatch(null);
+    }, FOLD_DURATION_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isOpen, match]);
 
   const name = firstName(view.name);
   const { event } = view;
@@ -105,9 +118,7 @@ export function RevealExperience({ accessToken, view }: RevealExperienceProps) {
             className="px-7"
             pending={unfolding}
             onClick={() => {
-              // After the first unfold the name is already here; just open the paper again.
-              if (match) setIsOpen(true);
-              else unfold();
+              unfold();
             }}
           >
             Unfold your slip

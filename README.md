@@ -11,14 +11,15 @@ link that shows who they drew. Nobody else can see a match, and that includes th
 
 ## What it does
 
-- **Blind draw.** Every valid arrangement is equally likely. Nobody draws themselves, and pairs you
-  keep apart (partners, housemates) never draw each other.
+- **Blind draw.** As fair as names out of a hat: every valid arrangement is equally likely
+  ([the one exception](docs/ARCHITECTURE.md#the-draw) needs more than 18 people and nearly
+  impossible rules). Nobody draws themselves, and pairs you keep apart never draw each other.
 - **No accounts.** The organizer gets one secret link; each participant gets their own.
 - **A match is shown only when asked for.** A participant's page arrives without the name in it.
   They tap to unfold their slip, and it folds away again on the next visit.
 - **Wishlists.** Each person can leave gift hints that only whoever drew them can read.
-- **Send links your way.** Text, your mail app, the share sheet, copy and paste, or invitations sent
-  from your own Gmail address.
+- **Send links your way.** Text, your mail app, the share sheet, copy and paste, or invitations and
+  reminders sent from your own Gmail address.
 - **Change your mind.** Redraw for everyone who has not looked yet, or reset and start over.
 
 ## Run it locally

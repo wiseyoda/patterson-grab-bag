@@ -362,18 +362,56 @@ describe("upgrading a version 1 database", () => {
     });
   });
 
-  it("changes nothing if the data cannot be migrated", async () => {
-    const failing = await recreateDatabase("grab_bag_migration_failure_test");
-    const config = path.join(scratch, "prisma.config.ts");
-    await migrate(failing, config);
-    await withClient(failing, async (client) => {
+  /** A version 1 database holding only what `seed` puts in it. */
+  async function version1Database(name: string, seed: string): Promise<string> {
+    const database = await recreateDatabase(name);
+    await migrate(database, path.join(scratch, "prisma.config.ts"));
+    await withClient(database, async (client) => {
       await client.query(
         await readFile(path.join(import.meta.dirname, "fixtures/v1-untracked-changes.sql"), "utf8"),
       );
-      await client.query(
-        `INSERT INTO "Event" ("id","name","adminToken","updatedAt") VALUES ('not-a-uuid','Odd','tok',now())`,
-      );
+      await client.query(seed);
     });
+    return database;
+  }
+
+  it("refuses an assignment that crosses exchanges, which the preflight reports", async () => {
+    const crossed = await version1Database(
+      "grab_bag_migration_crossed_test",
+      `INSERT INTO "Event" ("id","name","adminToken","isLocked","updatedAt") VALUES
+         ('${IDS.drawnEvent}','One','tok-1',true,now()), ('${IDS.openEvent}','Two','tok-2',true,now());
+       INSERT INTO "Participant" ("id","eventId","name","accessToken","updatedAt") VALUES
+         ('${IDS.ada}','${IDS.drawnEvent}','Ada','a',now()), ('${IDS.ben}','${IDS.openEvent}','Ben','b',now());
+       UPDATE "Participant" SET "assignedToId" = '${IDS.ben}' WHERE "id" = '${IDS.ada}';`,
+    );
+
+    await withClient(crossed, async (client) => {
+      const preflight = await readFile(path.join(root, "scripts/v1-upgrade-preflight.sql"), "utf8");
+      const [blocking] = (await client.query(preflight)) as unknown as pg.QueryResult<{
+        check: string;
+        problems: string;
+      }>[];
+      expect(blocking?.rows.filter((row) => row.problems !== "0")).toEqual([
+        { check: "participants assigned to someone in a different event", problems: "1" },
+      ]);
+    });
+
+    await expect(migrate(crossed)).rejects.toThrow(/assigned to someone in a different event/);
+
+    await withClient(crossed, async (client) => {
+      const assigned = await client.query(
+        `SELECT "assignedToId" FROM "Participant" WHERE "id" = $1`,
+        [IDS.ada],
+      );
+      expect(assigned.rows).toEqual([{ assignedToId: IDS.ben }]);
+    });
+  });
+
+  it("changes nothing if the data cannot be migrated", async () => {
+    const failing = await version1Database(
+      "grab_bag_migration_failure_test",
+      `INSERT INTO "Event" ("id","name","adminToken","updatedAt") VALUES ('not-a-uuid','Odd','tok',now())`,
+    );
 
     await expect(migrate(failing)).rejects.toThrow();
 

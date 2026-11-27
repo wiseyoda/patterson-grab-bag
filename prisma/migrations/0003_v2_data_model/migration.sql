@@ -1,15 +1,36 @@
 -- Version 2 data model.
 --
--- Reshapes the proof-of-concept tables in place and keeps every existing event, participant,
--- assignment and Gmail connection. Existing organizer and participant links keep working because
--- the tokens are not touched.
+-- Reshapes the proof-of-concept tables in place and keeps every existing event, participant and
+-- Gmail connection, and the assignments of every exchange that was completely drawn. Existing
+-- organizer and participant links keep working because the tokens are not touched.
 --
--- The whole file is one explicit transaction (Prisma does not add one): if any statement fails,
--- for example on an id that is not a UUID, nothing is changed. Both the upgrade and that
--- all-or-nothing behavior are exercised by `tests/integration/migrations.test.ts` against a
--- copy of the old schema with representative data.
+-- The file runs as one transaction: Prisma sends it as a single multi-statement query, which
+-- Postgres executes all-or-nothing. If any statement fails, for example on an id that is not a
+-- UUID, nothing is changed and the error names the cause. (Do not add BEGIN/COMMIT here: a
+-- failure inside an explicit transaction is reported as "current transaction is aborted" and
+-- the real reason is lost.) Both the upgrade and its all-or-nothing behavior are exercised by
+-- `tests/integration/migrations.test.ts` against a copy of the old schema with representative
+-- data.
 
-BEGIN;
+-- ---------------------------------------------------------------------------------------------
+-- 0. Data that would be wrong, not merely old
+-- ---------------------------------------------------------------------------------------------
+
+-- The old schema let a participant be assigned to anyone, including someone in another event.
+-- Carried over, that would show one exchange's participant a name from another. Nothing can
+-- repair it automatically, so stop here; scripts/v1-upgrade-preflight.sql finds the rows.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM "Participant" AS giver
+        JOIN "Participant" AS recipient ON recipient."id" = giver."assignedToId"
+        WHERE recipient."eventId" <> giver."eventId"
+    ) THEN
+        RAISE EXCEPTION 'A participant is assigned to someone in a different event; see scripts/v1-upgrade-preflight.sql';
+    END IF;
+END
+$$;
 
 -- ---------------------------------------------------------------------------------------------
 -- 1. Objects that are replaced outright
@@ -200,5 +221,3 @@ ALTER TABLE "Exclusion"
 ALTER TABLE "GmailCredential"
     ADD CONSTRAINT "GmailCredential_eventId_fkey"
         FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
-COMMIT;

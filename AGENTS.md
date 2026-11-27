@@ -34,13 +34,14 @@ pnpm format             # Prettier
 
 ## Rules
 
-- **The organizer must never receive a match.** Nothing returned to the organizer page may contain
-  `recipientId`, a recipient's name, or wishlist text. `tests/integration/blindness.test.ts` guards
-  this; run it after touching `src/server/events.ts`.
+- **The organizer must never receive a match.** `getOrganizerEvent` does not even select
+  `recipientId`; keep it that way, and return no wishlist text. `tests/integration/blindness.test.ts`
+  guards this; run it after touching `src/server/events.ts`.
 - **A match leaves the server only through `openMatch`**, called by a Server Action on a tap. Never
   from a page render or any `GET`.
 - **Never log or expose tokens** (`adminToken`, `accessToken`). Log ids.
-- Any operation that changes an exchange runs inside `withEventLock` (`src/server/event-lock.ts`).
+- Anything that changes the roster, the exclusions, the draw, or who has been sent or has opened
+  a link runs inside `withEventLock` (`src/server/event-lock.ts`).
 - Validate at the edge with a schema from `src/domain/schemas.ts`; services take clean, typed input.
 - Expected failures throw `AppError` with a message written for the person; let the rest propagate.
 - Read `process.env` only in `src/server/env.ts` (`src/proxy.ts` reads `NODE_ENV`, nothing
@@ -52,10 +53,11 @@ pnpm format             # Prettier
 
 ## Traps
 
-- `pnpm db:migrate` with no `DATABASE_URL` targets the local database. To migrate anything else the
-  URL has to be given explicitly on the command line. Never point it at production casually.
-- Prisma does not wrap migrations in a transaction. Multi-statement migrations must include their
-  own `BEGIN;` and `COMMIT;`.
+- `pnpm db:migrate` reads `DATABASE_URL` from the real environment only (`prisma.config.ts` ignores
+  env files on purpose) and otherwise targets the local database. To migrate anything else, give
+  the URL on the command line. Never point it at production casually.
+- A migration file runs as one implicit transaction, so it is all or nothing. Do not add `BEGIN`/
+  `COMMIT` (a failure then hides its real error) or anything that cannot run inside a transaction.
 - `CHECK` constraints live only in migration SQL (Prisma does not model them); they are noted in
   comments in `schema.prisma`.
 - Every page renders per request because the CSP nonce is per request. Do not add `loading.tsx`

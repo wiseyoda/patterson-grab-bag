@@ -13,16 +13,19 @@ participant opening their slip during a redraw.
 Pages are Server Components that call services directly. Mutations are Server Actions. There is no
 JSON API.
 
-Every operation that changes an exchange runs in a transaction that first locks that exchange's
-row (`SELECT … FOR UPDATE`).
+Every operation that changes the roster, the exclusions, the draw, or the record of who has been
+sent and who has opened a link runs in a transaction that first locks that exchange's row
+(`SELECT … FOR UPDATE`). Single-statement writes that no invariant depends on (a wishlist's
+text, the Gmail connection, deleting the exchange) do not take it.
 
 ## Consequences
 
 - A whole layer disappears: no route handlers, no client fetch code, no response types kept in sync
   by hand. Arguments and results are type-checked end to end.
 - Next.js checks the `Origin` of Server Action requests, which covers cross-site request forgery.
-- Server Actions are still public endpoints. Each one validates its arguments, and each takes the
-  secret token, so the authorization model did not change.
+- Server Actions are still public endpoints, callable with arguments of any type. Each one
+  validates what it is given and each takes the secret token, so the authorization model did not
+  change. `tests/integration/actions.test.ts` calls them the way a stranger could.
 - Changes to one exchange happen one at a time, which makes the invariants simple to reason about.
   The cost is that they cannot run in parallel, which for a list of at most a hundred people is no
   cost at all.

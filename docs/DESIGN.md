@@ -124,8 +124,11 @@ The primitives are in `src/components/ui`. There is no component library underne
 - **`Dialog`**: the native `<dialog>` element, so the browser supplies the focus trap, Escape, the
   inert page behind, and top-layer stacking. A centered panel on wide screens, a bottom sheet on
   phones. Entry and exit are CSS transitions (`@starting-style`, `allow-discrete`).
-- **`Toast`**: brief confirmations in a persistent live region. Success for three and a half
-  seconds, errors for seven.
+- **`Toast`**: short messages in a persistent live region. A confirmation leaves after three and a
+  half seconds. An error stays until dismissed, because it may say something that has to be
+  acted on. While a dialog is open, messages are rendered inside it, at the top: the browser
+  makes everything outside a modal dialog inert and dims it, and on a phone the sheet would
+  cover the usual spot.
 - **`Slip`**: the paper slip. Ruled line, a hair of paper grain (an inline SVG noise filter), a
   shadow, and a tilt.
 - **`LocalTime`**: an instant in the viewer's own time zone, without a hydration mismatch.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { db } from "@/server/db";
 import { drawEvent, redrawEvent } from "@/server/draw";
 import { addExclusion } from "@/server/exclusions";
 import { openMatch, saveWishlist } from "@/server/reveal";
@@ -42,6 +43,38 @@ describe("blind organizing", () => {
       expect(serialized).not.toContain(recipientId);
       expect(serialized).not.toContain(`"${recipientName}"`);
     }
+  });
+
+  it("is identical whoever drew whom", async () => {
+    // The strongest form of the promise: change the matches, and only the matches, and the
+    // organizer's data does not change by a single byte. Nothing in it can depend on them.
+    const names = ["Ada", "Ben", "Cy", "Dee", "Eli"];
+    const exchange = await createExchange(names);
+    await addExclusion(exchange.adminToken, id(exchange, "Ada"), id(exchange, "Ben"));
+    await drawEvent(exchange.adminToken);
+    await openMatch(token(exchange, "Ada"));
+    await saveWishlist(token(exchange, "Cy"), "A secret wish");
+
+    const views = new Set<string>();
+    const arrangements = new Set<string>();
+    for (const shift of [1, 2, 3, 4]) {
+      // Everyone gives to the person `shift` places along. Written straight to the table so
+      // that nothing else about the exchange moves.
+      await db().$executeRaw`
+        UPDATE "Participant" SET "recipientId" = NULL
+        WHERE "eventId" = (SELECT "id" FROM "Event" WHERE "adminToken" = ${exchange.adminToken})`;
+      for (const [index, name] of names.entries()) {
+        const recipient = names[(index + shift) % names.length] ?? "";
+        await db().$executeRaw`
+          UPDATE "Participant" SET "recipientId" = ${id(exchange, recipient)}::uuid
+          WHERE "id" = ${id(exchange, name)}::uuid`;
+      }
+      arrangements.add(JSON.stringify(await matchesByName(exchange.adminToken)));
+      views.add(JSON.stringify(await organizerEvent(exchange.adminToken)));
+    }
+
+    expect(arrangements.size).toBe(4);
+    expect(views.size).toBe(1);
   });
 
   it("gives the participants no particular order after a draw", async () => {

@@ -48,8 +48,9 @@ Because the URL _is_ the credential, the application takes care not to leak URLs
   `Referer` header.
 - `X-Robots-Tag: noindex, nofollow, noarchive` and `Cache-Control: private, no-store` on both
   kinds of page, and they are disallowed in `robots.txt`.
-- Tokens are never written to logs. The logger redacts any field whose name looks sensitive, and
-  the services log ids instead.
+- The application never writes tokens to its logs. The logger redacts any field whose name looks
+  sensitive, and the services log ids instead. (The hosting platform's own request logs are
+  another matter: see [accepted risks](#accepted-risks).)
 - No third-party scripts, fonts, analytics or images are loaded, so there is no third party to
   see a URL. Fonts are self-hosted at build time.
 - A link that matches nothing returns the same `404` whether the token is malformed, unknown, or
@@ -67,12 +68,14 @@ Because the URL _is_ the credential, the application takes care not to leak URLs
 
 "The organizer cannot see matches" is enforced in code, not by convention:
 
-- The organizer's view model (`OrganizerEvent` in `src/server/events.ts`) has no recipient field.
-  `tests/integration/blindness.test.ts` serializes exactly what the organizer page receives, at
-  several stages of an exchange, and fails if any field is about recipients or if any
-  participant's entry mentions their recipient's id or name.
-- `tests/e2e/privacy.spec.ts` records every response the organizer page receives in a real browser
-  and asserts the same.
+- The query behind the organizer's page (`getOrganizerEvent` in `src/server/events.ts`) does not
+  select who drew whom. Even "can a redraw happen?" is answered without the matches.
+- `tests/integration/blindness.test.ts` proves the consequence: it rewrites the matches four
+  different ways, changing nothing else, and requires the organizer's data to come out byte for
+  byte identical. It also fails if any field is named for recipients, or if a participant's
+  entry mentions their recipient.
+- `tests/e2e/privacy.spec.ts` is a coarser check from the outside: in a real browser, no response
+  the organizer page receives contains a field about recipients.
 - The draw's result goes from the algorithm straight into the database. No service returns it.
 
 ## Threats and mitigations
@@ -81,7 +84,7 @@ Because the URL _is_ the credential, the application takes care not to leak URLs
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Guessing or enumerating tokens                                                 | 192-bit tokens. Token shape is validated before any database query.                                                                                                                                                                                      |
 | A link preview or mail scanner "opening" a slip                                | A match is returned only by a `POST` Server Action triggered by a tap. `GET` returns a page with no match in it and records nothing. Tested in `privacy.spec.ts`.                                                                                        |
-| Someone glancing at a participant's phone                                      | The page always starts folded, including on return visits, and can be folded again.                                                                                                                                                                      |
+| Someone glancing at a participant's phone                                      | The page always starts folded, including on return visits, and can be folded again. A folded slip has no name in the page at all: nothing for a screen reader, a search or a copy to find.                                                               |
 | Cross-site scripting                                                           | React escapes all output; there is no `dangerouslySetInnerHTML`. A strict Content-Security-Policy allows only scripts carrying a per-request nonce, with `object-src 'none'` and `base-uri 'self'`. The email templates escape every interpolated value. |
 | Cross-site request forgery                                                     | All mutations are Server Actions, which Next.js accepts only when the `Origin` matches the host. Every action also requires the unguessable token as an argument. The one state-changing `GET` (the OAuth callback) is bound to a sealed cookie.         |
 | Clickjacking                                                                   | `frame-ancestors 'none'` and `X-Frame-Options: DENY`.                                                                                                                                                                                                    |
@@ -90,7 +93,7 @@ Because the URL _is_ the credential, the application takes care not to leak URLs
 | One organizer reaching into another exchange                                   | Every service call finds the exchange by token and filters participants and exclusions by that exchange's id. Tested: "cannot reach into another exchange".                                                                                              |
 | Forged or replayed OAuth callback                                              | `state` is compared in constant time against a value sealed in an `HttpOnly`, `SameSite=Lax`, ten-minute cookie; PKCE binds the code to the verifier in that cookie.                                                                                     |
 | A stolen database row being moved to another exchange                          | The Gmail refresh token is sealed with the event id as authenticated data, so it will not open under any other id.                                                                                                                                       |
-| Abuse: mass creation of exchanges, or using a connected Gmail as a spam cannon | Rate limits on creating exchanges (per client address), on invitation emails and organizer-link emails (per exchange), and on wishlist saves. An exchange is capped at 100 people. All inputs have length limits.                                        |
+| Abuse: mass creation of exchanges, or using a connected Gmail as a spam cannon | Rate limits on creating exchanges (per client address), on invitation emails and organizer-link emails (per exchange), and on wishlist saves (per participant). An exchange is capped at 100 people. All inputs have length limits.                      |
 | Race conditions corrupting a draw                                              | All changes to an exchange are serialized by a row lock. See [Architecture](ARCHITECTURE.md#concurrency).                                                                                                                                                |
 | Host header poisoning of links in emails                                       | Links and the OAuth redirect are built from configuration (`appUrl`), never from request headers.                                                                                                                                                        |
 
@@ -105,10 +108,19 @@ These are known, deliberate limits. Each is the price of something the design wa
 having no accounts, which is what lets a grandparent take part with one tap.
 
 **The organizer could open a participant's link.** The organizer page shows each participant's
-link so that it can be sent on. An organizer determined to cheat can open one and look. The
-application cannot prevent that without accounts for every participant; it makes it a deliberate
-act rather than an accident, and it leaves a trace: the participant's status changes to "opened",
-which the participant would notice when they had not opened it themselves.
+link so that it can be sent on. An organizer determined to cheat can open one, unfold the slip
+and look. The application cannot prevent that without accounts for every participant. What it
+does is make it a deliberate act rather than an accident, and partly visible: opening a slip
+nobody has opened marks it "opened", with a time, which the participant sees on their own page
+("You first opened your slip on…"). That trace exists only for the first opening. Once a
+participant has opened their own slip, a later look by the organizer leaves no mark. "The
+organizer cannot see matches" is a promise about what the organizer's page is given, not about
+what a dishonest organizer can do with links they hold.
+
+**The hosting platform's request logs contain tokens.** A token is part of the URL path, and web
+servers, proxies and platforms such as Vercel record the paths they serve. The application
+cannot keep its URLs out of logs it does not write. Access to those logs should be treated like
+access to the database.
 
 **The organizer's link is remembered by their browser.** Opening an organizer page stores its link
 and the exchange's name in that browser's local storage, so the home page can offer the way back
@@ -153,9 +165,9 @@ Disconnecting deletes the stored token first and then asks Google to revoke it.
 
 The application stores what an organizer types (exchange name, date, budget, note, and each
 participant's name and optional email and phone), each participant's optional wishlist, the
-matches, and timestamps for when links were sent and first opened. Rate-limit counters hold a hash
-of the client address, never the address itself, and are overwritten or swept once their window
-(one hour, for address-based limits) has passed.
+matches, and timestamps for when links were sent and first opened. Rate-limit counters are keyed
+by a hash of what they count (a client address, an exchange id or a participant id), never the
+value itself, and are overwritten or swept once their window has passed.
 
 Deleting an exchange removes all of it in one statement: participants, exclusions, wishlists,
 matches and any Gmail connection are deleted by cascading foreign keys. There are no backups made

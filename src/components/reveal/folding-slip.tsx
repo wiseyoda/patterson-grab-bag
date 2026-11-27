@@ -11,6 +11,9 @@ interface FoldingSlipProps {
 /** Height of one half of the slip. Unfolded, the slip is twice this tall. */
 const HALF = "6.75rem";
 
+/** How long the slip takes to fold or unfold. Matches the duration in `SPRING`. */
+export const FOLD_DURATION_MS = 900;
+
 /** Every moving part of the slip shares one spring, so the sheet moves as a single object. */
 const SPRING = "duration-[900ms] ease-unfold";
 
@@ -45,8 +48,11 @@ export function FoldingSlip({ name, open }: FoldingSlipProps) {
           style={{ top: open ? `-${HALF}` : "0rem" }}
         />
 
-        {/* Lower half: the name. */}
-        <div className="slip absolute inset-0 rounded-t-none px-4 whitespace-normal shadow-none">
+        {/* Lower half: the name. Out of reach of everything but eyes until the slip is open. */}
+        <div
+          inert={!open}
+          className="slip absolute inset-0 rounded-t-none px-4 whitespace-normal shadow-none"
+        >
           {name ? <WrittenName name={name} /> : null}
         </div>
 

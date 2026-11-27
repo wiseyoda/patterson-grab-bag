@@ -5,6 +5,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 
+import { useToastHost } from "./toast";
+
 export interface DialogProps {
   readonly open: boolean;
   /** Called when the person dismisses the dialog: Escape, the close button, or the backdrop. */
@@ -23,6 +25,10 @@ const CLOSE_TRANSITION_MS = 250;
 /**
  * A modal dialog built on the native `<dialog>` element, which supplies the focus trap, the
  * inert page behind it, Escape handling and top-layer stacking. On phones it is a bottom sheet.
+ *
+ * The `<dialog>` itself is a transparent layer over the viewport and the panel is its child, so
+ * a click that lands on the element is a click outside the panel, and messages raised while the
+ * dialog is open can be shown inside the layer (see `useToastHost`).
  */
 export function Dialog({
   open,
@@ -56,10 +62,12 @@ export function Dialog({
     };
   }, [open]);
 
+  useToastHost(ref, open);
+
   return (
     <dialog
       ref={ref}
-      className={cn("dialog", className)}
+      className="dialog"
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
@@ -68,12 +76,12 @@ export function Dialog({
         onClose();
       }}
       onClick={(event) => {
-        // A click that lands on the dialog element itself is a click on the backdrop.
+        // A click that lands on the dialog element itself is a click outside the panel.
         if (event.target === event.currentTarget) onClose();
       }}
     >
       {contentMounted ? (
-        <div className="flex flex-col gap-5 p-6">
+        <div className={cn("dialog-panel flex flex-col gap-5 p-6", className)}>
           <header className="flex items-start justify-between gap-4">
             <div className="flex flex-col gap-1.5">
               <h2 id={titleId} className="text-xl">

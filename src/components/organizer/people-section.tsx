@@ -9,7 +9,7 @@ import type { OrganizerEvent, OrganizerParticipant } from "@/server/events";
 
 import { AddPersonForm } from "./add-person-form";
 import { EditPersonDialog } from "./edit-person-dialog";
-import { EmailEveryoneDialog } from "./email-everyone-dialog";
+import { EmailEveryoneDialog, type BulkEmailAudience } from "./email-everyone-dialog";
 import { PasteListDialog } from "./paste-list-dialog";
 import { PersonRow } from "./person-row";
 import { Section } from "./section";
@@ -28,10 +28,16 @@ export function PeopleSection({ event, origin }: PeopleSectionProps) {
   const editing = useDialogTarget<OrganizerParticipant>();
   const sending = useDialogTarget<OrganizerParticipant>();
 
-  const emailable = event.participants.filter(
-    (person) => person.email !== null && person.revealedAt === null,
-  );
-  const canEmailEveryone = isDrawn && event.gmail.state === "connected" && emailable.length > 0;
+  // A first send goes to whoever has not been sent a link. Once everyone has, the same button
+  // becomes a reminder for those who have yet to open theirs.
+  const unopened = event.participants.filter((person) => person.revealedAt === null);
+  const unsent = unopened.filter((person) => person.invitedAt === null);
+  const audience: BulkEmailAudience = unsent.some((person) => person.email !== null)
+    ? "not-yet-sent"
+    : "not-yet-opened";
+  const inAudience = audience === "not-yet-sent" ? unsent : unopened;
+  const emailable = inAudience.filter((person) => person.email !== null);
+  const canEmail = isDrawn && event.gmail.state === "connected" && emailable.length > 0;
 
   return (
     <Section
@@ -44,15 +50,22 @@ export function PeopleSection({ event, origin }: PeopleSectionProps) {
       }
       actions={
         isDrawn ? (
-          canEmailEveryone ? (
+          canEmail ? (
             <Button
               size="sm"
+              variant={audience === "not-yet-sent" ? "primary" : "secondary"}
               icon={<Mail aria-hidden="true" className="size-4" />}
               onClick={() => {
                 setConfirmingEmails(true);
               }}
             >
-              Email everyone
+              {audience === "not-yet-opened"
+                ? "Send a reminder"
+                : emailable.length === event.participants.length
+                  ? "Email everyone"
+                  : emailable.length === 1
+                    ? "Email 1 person"
+                    : `Email ${emailable.length} people`}
             </Button>
           ) : null
         ) : (
@@ -122,7 +135,9 @@ export function PeopleSection({ event, origin }: PeopleSectionProps) {
       />
       <EmailEveryoneDialog
         event={event}
+        audience={audience}
         recipients={emailable}
+        withoutEmail={inAudience.filter((person) => person.email === null)}
         open={confirmingEmails}
         onClose={() => {
           setConfirmingEmails(false);

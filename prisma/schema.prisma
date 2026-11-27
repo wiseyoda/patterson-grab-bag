@@ -48,7 +48,8 @@ model Participant {
   /// Who this participant gives to. Unique, so each person receives exactly one gift.
   /// CHECK: "recipientId" <> "id" (nobody draws themselves).
   recipientId String?        @unique @db.Uuid
-  /// When the organizer last sent or shared this participant's link, and how.
+  /// When this participant's link was most recently sent (emailed by the app, or passed along by
+  /// the organizer), and which of the two it was. Both are null before a draw.
   invitedAt   DateTime?      @db.Timestamptz(3)
   invitedVia  InviteChannel?
   /// When the participant first opened their match. Opened matches survive a redraw.

@@ -4,8 +4,12 @@
 --
 --   psql "$DATABASE_URL" --file scripts/v1-upgrade-preflight.sql
 --
--- Every row should report 0 problems. A non-zero count names data that migration 0003 would
--- refuse to convert (it would then roll back and change nothing), so fix it first.
+-- It prints three tables:
+--
+--   1. Blocking problems. Every row must report 0. A non-zero count names data that migration
+--      0003 refuses to convert (it would roll back and change nothing), so fix it first.
+--   2. Things worth knowing. Nothing here stops the upgrade; each row says what to expect.
+--   3. How many exchanges carry over as drawn.
 
 SELECT 'event ids that are not UUIDs' AS "check", count(*) AS problems
 FROM "Event" WHERE "id" !~* '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
@@ -34,8 +38,43 @@ UNION ALL
 SELECT 'participants assigned to themselves', count(*)
 FROM "Participant" WHERE "assignedToId" = "id"
 UNION ALL
+SELECT 'participants assigned to someone in a different event', count(*)
+FROM "Participant" AS giver
+JOIN "Participant" AS recipient ON recipient."id" = giver."assignedToId"
+WHERE recipient."eventId" <> giver."eventId"
+UNION ALL
 SELECT 'notification statuses the migration does not know', count(*)
 FROM "Participant" WHERE "notificationStatus" NOT IN ('NOT_SENT', 'SENT', 'VIEWED')
+ORDER BY 1;
+
+-- Not blocking. Version 2 is stricter about new input than version 1 was; rows that predate the
+-- rules are kept as they are and keep working.
+SELECT 'names in one event that differ only by capital letters' AS "worth knowing",
+       count(*) AS "rows",
+       'kept; a new name must be unique, these may stay' AS "what happens"
+FROM (
+    SELECT 1 FROM "Participant" GROUP BY "eventId", lower("name") HAVING count(*) > 1
+) AS duplicates
+UNION ALL
+SELECT 'names longer than 60 characters or containing a line break', count(*),
+       'kept; must be shortened the next time that person is edited'
+FROM "Participant" WHERE length("name") > 60 OR "name" ~ '[\r\n]'
+UNION ALL
+SELECT 'email values that are not an address', count(*),
+       'kept; the app cannot email them until corrected'
+FROM "Participant"
+WHERE NULLIF(btrim("email"), '') IS NOT NULL
+  AND btrim("email") !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+UNION ALL
+SELECT 'participants in locked events that were never completely drawn', count(*),
+       'assignment, sent and viewed marks are cleared; the event returns to setup'
+FROM "Participant" AS p
+JOIN "Event" AS e ON e."id" = p."eventId"
+WHERE e."isLocked"
+  AND EXISTS (
+      SELECT 1 FROM "Participant" AS other
+      WHERE other."eventId" = e."id" AND other."assignedToId" IS NULL
+  )
 ORDER BY 1;
 
 -- For information only: how the draw state will be carried over.

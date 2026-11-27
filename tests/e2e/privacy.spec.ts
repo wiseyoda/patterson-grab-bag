@@ -1,4 +1,13 @@
-import { drawNames, expect, linkFor, pasteList, personRow, startExchange, test } from "./support";
+import {
+  drawNames,
+  expect,
+  linkFor,
+  pasteList,
+  personRow,
+  startExchange,
+  test,
+  unfoldSlip,
+} from "./support";
 
 test.describe("what leaves the server", () => {
   test("a participant's page contains no match until they unfold the slip", async ({
@@ -22,6 +31,27 @@ test.describe("what leaves the server", () => {
     // And being fetched does not count as being opened.
     await page.goto(organizerUrl);
     await expect(personRow(page, "Ada")).toContainText("Not sent yet");
+  });
+
+  test("a slip folded back up has no name left in the page", async ({ page }) => {
+    await startExchange(page, `Folded ${Date.now()}`);
+    await pasteList(page, ["Ada", "Ben", "Cy"]);
+    await drawNames(page);
+    await page.goto(await linkFor(page, "Ada"));
+
+    const drawn = await unfoldSlip(page);
+    await expect(page.locator("body")).toContainText(drawn);
+
+    await page.getByRole("button", { name: "Fold it back up" }).click();
+
+    // Not hidden: gone. Nothing for a screen reader, a search or "select all" to find.
+    await expect(page.locator("body")).not.toContainText(drawn);
+    expect(await page.content()).not.toContain(drawn);
+
+    // And it comes back from the server, not from memory.
+    const asked = page.waitForRequest((request) => request.method() === "POST");
+    expect(await unfoldSlip(page)).toBe(drawn);
+    await asked;
   });
 
   test("the organizer page never receives who drew whom", async ({ page }) => {

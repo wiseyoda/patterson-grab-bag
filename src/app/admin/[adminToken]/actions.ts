@@ -23,9 +23,11 @@ import { addExclusion, removeExclusion } from "@/server/exclusions";
 import { disconnectGmail, startGmailConnection } from "@/server/gmail/connection";
 import { flowCookie } from "@/server/gmail/flow-cookie";
 import {
+  clearInvitation,
   markInvitedByLink,
   sendInviteEmails,
   sendOrganizerLinkEmail,
+  type InviteAudience,
   type InviteEmailSummary,
 } from "@/server/invitations";
 import {
@@ -95,6 +97,8 @@ export async function addParticipantAction(
 }
 
 export interface ImportResult extends ImportSummary {
+  /** Names the parser accepted but validation refused. Expected to be empty. */
+  readonly notAdded: readonly string[];
   readonly notices: readonly RosterNotice[];
 }
 
@@ -109,6 +113,9 @@ export async function importParticipantsAction(
     }
     const roster = parseRoster(pastedText);
     const entries: ParticipantDetails[] = [];
+    // The parser applies the same rules as the schema, so this stays empty; if the two ever
+    // drift apart, the organizer is told who was left out instead of quietly losing them.
+    const notAdded: string[] = [];
     for (const entry of roster.entries) {
       const parsed = participantDetailsSchema.safeParse({
         name: entry.name,
@@ -116,6 +123,7 @@ export async function importParticipantsAction(
         phone: entry.phone ?? "",
       });
       if (parsed.success) entries.push(parsed.data);
+      else notAdded.push(entry.name);
     }
     if (entries.length === 0) {
       throw new AppError("invalid-input", "We couldn't find any names in that list.");
@@ -123,7 +131,7 @@ export async function importParticipantsAction(
 
     const summary = await addParticipants(parseToken(adminToken), entries);
     refresh();
-    return { ...summary, notices: roster.notices };
+    return { ...summary, notAdded, notices: roster.notices };
   });
 }
 
@@ -229,18 +237,37 @@ export async function markInvitedAction(
   });
 }
 
-/** Emails invitations through the connected Gmail account: to one person, or to everyone. */
+/** Takes back "sent" for someone whose message did not actually go. */
+export async function clearInvitationAction(
+  adminToken: string,
+  participantId: string,
+): Promise<ActionResult> {
+  return runAction("invite.clear", async () => {
+    await clearInvitation(parseToken(adminToken), parseId(participantId, "person"));
+    refresh();
+    return undefined;
+  });
+}
+
+/**
+ * Emails invitations through the connected Gmail account. `to` is a participant's id, or one of
+ * the two groups a batch can go to.
+ */
 export async function sendInvitesAction(
   adminToken: string,
-  participantId?: string,
+  to: string,
 ): Promise<ActionResult<InviteEmailSummary>> {
   return runAction("invite.email", async () => {
-    const summary = await sendInviteEmails(
-      parseToken(adminToken),
-      participantId === undefined ? undefined : [parseId(participantId, "person")],
-    );
-    refresh();
-    return summary;
+    const audience: InviteAudience =
+      to === "not-yet-sent" || to === "not-yet-opened"
+        ? to
+        : { participantId: parseId(to, "person") };
+    try {
+      return await sendInviteEmails(parseToken(adminToken), audience);
+    } finally {
+      // A batch that stops part-way has still changed who counts as sent.
+      refresh();
+    }
   });
 }
 

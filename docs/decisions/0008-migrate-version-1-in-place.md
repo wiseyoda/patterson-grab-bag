@@ -16,14 +16,18 @@ Keep the data and the links.
 - `0002` is an idempotent migration that recreates the untracked objects only if they are missing.
   On the drifted database it does nothing; on a fresh one it builds them. Either way the history
   matches the schema afterwards, without anyone running `prisma migrate resolve` by hand.
-- `0003` transforms the tables in place, in one explicit transaction, written by hand.
+- `0003` transforms the tables in place, all or nothing, written by hand. It refuses outright the
+  one kind of data that would be wrong rather than merely old: a participant assigned to
+  someone in a different exchange.
 - Tokens and URL paths are unchanged, so existing links keep working.
 - Sealed Gmail tokens are reassembled into a versioned format the new code can still open.
 - A read-only preflight script reports any rows that would not convert, before anything is changed.
 
 ## Consequences
 
-- No exchange, participant, match or link is lost in the upgrade.
+- No exchange, participant or link is lost in the upgrade, and no match from a completely drawn
+  exchange. An exchange that version 1 had locked with somebody still unmatched is a state
+  version 2 cannot represent: it returns to setup and its partial matches are cleared.
 - The migration is tested: an integration test rebuilds a version 1 database with data shaped like
   production's, upgrades it, and checks the result, and separately checks that a failing migration
   changes nothing.
@@ -31,5 +35,7 @@ Keep the data and the links.
   still open version 1 envelopes.
 - Hand-written SQL has to be kept in agreement with `schema.prisma`. `prisma migrate diff` shows
   none after the migrations run, and the migration test asserts that.
-- Prisma does not make migrations transactional by itself, which the migration test discovered.
-  Multi-statement migrations in this repository wrap themselves in `BEGIN` and `COMMIT`.
+- A migration file is atomic because Prisma sends it as one multi-statement query, which Postgres
+  runs as a single implicit transaction. Wrapping it in an explicit `BEGIN` and `COMMIT` looks
+  safer and is worse: a failure then surfaces as "current transaction is aborted" and the real
+  cause is lost. The migration test asserts both the atomicity and the error message.

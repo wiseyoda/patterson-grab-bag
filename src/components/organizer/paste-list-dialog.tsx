@@ -50,6 +50,9 @@ function PasteListForm({ adminToken, onClose }: Omit<PasteListDialogProps, "open
           ? ` ${result.alreadyListed.join(", ")} ${result.alreadyListed.length === 1 ? "was" : "were"} already on the list.`
           : "";
       toast.success(`${added}.${skipped}`);
+      if (result.notAdded.length > 0) {
+        toast.error(`Couldn't add ${result.notAdded.join(", ")}. Add them one at a time instead.`);
+      }
       onClose();
     },
   );

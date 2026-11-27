@@ -10,8 +10,8 @@ import { appUrl } from "../app-url";
  * top-level navigation, which is exactly what Lax allows and Strict would block. On HTTPS the
  * `__Host-` prefix pins the cookie to this exact host and forbids a `Domain` attribute.
  */
-export function flowCookie(maxAgeSeconds: number) {
-  const secure = appUrl().startsWith("https://");
+export function flowCookie(maxAgeSeconds: number, origin: string = appUrl()) {
+  const secure = origin.startsWith("https://");
   return {
     name: secure ? "__Host-gb_oauth" : "gb_oauth",
     options: {

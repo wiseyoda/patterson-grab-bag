@@ -42,7 +42,9 @@ applies all three migrations.
 
 The organizer page declares `maxDuration = 120` seconds for its Server Actions. Nearly everything
 finishes in milliseconds; the allowance exists for emailing a very large exchange, which goes out
-one message at a time. If your plan caps function duration lower, that cap applies.
+one message at a time. A batch stops starting new emails after ninety seconds and tells the
+organizer how many are left; sending again picks up where it stopped. If your plan caps function
+duration below two minutes, lower `BATCH_TIME_BUDGET_MS` in `src/server/invitations.ts` to match.
 
 `pnpm build` runs `prisma generate` and then `next build`. It does not connect to the database and
 does not run migrations: migrating is a deliberate step you take, not a side effect of a deploy.
@@ -108,8 +110,14 @@ process for sensitive scopes.
 ## Upgrading from version 1
 
 Version 1 is the original deployment (Next.js 16.0, Prisma 5, API routes). Version 2 reshapes its
-database in place and keeps every exchange, participant, match and Gmail connection. Existing
-organizer and participant links keep working, because tokens and URL paths are unchanged.
+database in place and keeps every exchange, every participant, every Gmail connection, and the
+matches of every exchange that was completely drawn. Existing organizer and participant links
+keep working, because tokens and URL paths are unchanged.
+
+One kind of exchange does not carry over as it was: one that version 1 had locked while somebody
+still had no match. Version 2 has no such state, so that exchange returns to setup, and the
+partial matches and the sent and viewed marks in it are cleared. The preflight below counts
+them, so you know before you start.
 
 The upgrade has been rehearsed three ways: against a recreated copy of the version 1 schema with
 representative data (`tests/integration/migrations.test.ts`, run in CI), against a schema-only copy
@@ -145,8 +153,10 @@ pg_dump "$V1_URL" --format=custom --no-owner --file=grab-bag-v1.dump
 psql "$V1_URL" --file scripts/v1-upgrade-preflight.sql
 ```
 
-Every row of the first table must show `0` problems. The second table tells you how many exchanges
-will carry over as drawn.
+It prints three tables. Every row of the first must show `0` problems: those are the things the
+migration refuses to convert. The second lists things worth knowing that do not stop the upgrade
+(names that differ only by capital letters, values that are not email addresses, partial draws
+that will be cleared). The third says how many exchanges carry over as drawn.
 
 **3. Rehearse on a copy** (recommended). Restore the backup into the local database and migrate
 that:
@@ -183,15 +193,17 @@ participant link shows a folded slip that unfolds to the same name as before.
 
 ### If something goes wrong
 
-**The migration fails.** Nothing has changed in your tables, but Prisma has recorded the attempt
+**The migration fails.** Nothing has changed in your tables: the migration is all or nothing. The
+output ends with the database's own error, which says what it objected to (an id that is not a
+UUID, a participant assigned to someone in a different event). Prisma has recorded the attempt
 and will refuse to try again until told the failure is dealt with:
 
 ```bash
 DATABASE_URL="$V1_URL" pnpm exec prisma migrate resolve --rolled-back 0003_v2_data_model
 ```
 
-Fix the data the error message points at (the preflight names the usual suspects), then run
-`pnpm db:migrate` again.
+Fix the data the error points at (the preflight finds the rows), then run `pnpm db:migrate`
+again.
 
 **You need to go back after a successful migration.** Restore the backup into an empty database
 and point version 1 at it:

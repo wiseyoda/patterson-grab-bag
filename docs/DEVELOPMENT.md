@@ -62,13 +62,19 @@ Postgres.
 
 Three files deserve a mention:
 
-- **`blindness.test.ts`** fails if the organizer's data ever contains a match. If you add a field to
-  `OrganizerEvent`, this is the test that decides whether it was safe.
+- **`blindness.test.ts`** fails if the organizer's data could depend on a match. Its strongest
+  case rewrites who drew whom, four different ways, and requires the organizer's data to come
+  out byte for byte the same each time. If you add a field to `OrganizerEvent`, this is the test
+  that decides whether it was safe.
+- **`actions.test.ts`** calls the Server Actions the way a stranger could: malformed tokens,
+  arguments of the wrong type, ids from somebody else's exchange.
 - **`migrations.test.ts`** rebuilds a version 1 database (the original migration, the untracked
   changes, and data shaped like production's), upgrades it with the real migrations, and checks
-  nothing was lost. It also checks that a migration that fails changes nothing.
-- **`draw.test.ts`** and **`reveal.test.ts`** include races: two draws at once, and a redraw racing a
-  participant opening their slip.
+  the result. It also checks that a migration that fails changes nothing, and that data the
+  upgrade must refuse is refused, with the preflight script naming it.
+- **`draw.test.ts`**, **`reveal.test.ts`** and **`gmail.test.ts`** include races: two draws at once, a
+  redraw against a participant opening their slip, and a reset landing in the middle of a batch
+  of emails.
 
 ### End-to-end (`tests/e2e`)
 
@@ -131,8 +137,10 @@ until it does not.
 
 1. Edit `prisma/schema.prisma`.
 2. `pnpm db:migrate:dev --name describe-the-change` creates a migration and applies it locally.
-3. Read the generated SQL. Prisma does not wrap migrations in a transaction, so add `BEGIN;` and
-   `COMMIT;` around anything with more than one statement, as `0003` does.
+3. Read the generated SQL. A migration file runs as one implicit transaction, so it is all or
+   nothing as written. Do not add `BEGIN`/`COMMIT` (a failure inside an explicit transaction
+   loses its real error message), and keep out anything that cannot run in a transaction, such
+   as `CREATE INDEX CONCURRENTLY`.
 4. If the migration transforms existing data, write the transformation by hand and add a case to
    `tests/integration/migrations.test.ts`.
 5. `CHECK` constraints are not modeled by Prisma. Add them in the migration SQL and note them in a

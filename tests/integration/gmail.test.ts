@@ -9,7 +9,13 @@ import {
   finishGmailConnection,
   startGmailConnection,
 } from "@/server/gmail/connection";
-import { markInvitedByLink, sendInviteEmails, sendOrganizerLinkEmail } from "@/server/invitations";
+import {
+  clearInvitation,
+  markInvitedByLink,
+  sendInviteEmails,
+  sendOrganizerLinkEmail,
+} from "@/server/invitations";
+import { consumeRateLimit, RATE_LIMITS } from "@/server/rate-limit";
 import { openMatch } from "@/server/reveal";
 
 import {
@@ -263,9 +269,9 @@ describe("sending invitations", () => {
     await openMatch(token(exchange, "Cy"));
     await connect(exchange);
 
-    const summary = await sendInviteEmails(exchange.adminToken);
+    const summary = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
-    expect(summary).toEqual({ sent: 2, failed: [] });
+    expect(summary).toEqual({ sent: 2, failed: [], notAttempted: 0 });
     const messages = google.sentMessages();
     expect(messages.map((message) => message.to)).toEqual([
       '"Ada" <ada@example.com>',
@@ -290,7 +296,7 @@ describe("sending invitations", () => {
     await connect(exchange);
     google.requests.length = 0;
 
-    await sendInviteEmails(exchange.adminToken);
+    await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
     expect(google.requests.filter((request) => request.url.includes("/token"))).toHaveLength(1);
     expect(google.requests.filter((request) => request.url.includes("/send"))).toHaveLength(3);
@@ -302,7 +308,9 @@ describe("sending invitations", () => {
     await openMatch(token(exchange, "Cy"));
     await connect(exchange);
 
-    const summary = await sendInviteEmails(exchange.adminToken, [id(exchange, "Cy")]);
+    const summary = await sendInviteEmails(exchange.adminToken, {
+      participantId: id(exchange, "Cy"),
+    });
 
     expect(summary.sent).toBe(1);
     expect(google.sentMessages().map((message) => message.to)).toEqual(['"Cy" <cy@example.com>']);
@@ -314,14 +322,70 @@ describe("sending invitations", () => {
     await connect(exchange);
     google.sendStatusFor = (attempt) => (attempt === 1 ? 400 : 200);
 
-    const summary = await sendInviteEmails(exchange.adminToken);
+    const summary = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
     expect(summary).toEqual({
       sent: 2,
       failed: [{ name: "Ben", reason: "Gmail wouldn't send to this address." }],
+      notAttempted: 0,
     });
     const ben = (await organizerEvent(exchange.adminToken)).participants[1];
     expect(ben?.invitedAt).toBeNull();
+  });
+
+  it("can be repeated without emailing anyone twice", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    google.sendStatusFor = (attempt) => (attempt === 1 ? 500 : 200);
+
+    const first = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
+    const second = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
+
+    expect(first.failed).toEqual([
+      { name: "Ben", reason: "Gmail is busy. Try again in a minute." },
+    ]);
+    expect(second).toEqual({ sent: 1, failed: [], notAttempted: 0 });
+    expect(google.sentMessages().map((message) => message.to)).toEqual([
+      '"Ada" <ada@example.com>',
+      '"Ben" <ben@example.com>',
+      '"Cy" <cy@example.com>',
+      '"Ben" <ben@example.com>',
+    ]);
+    await expectAppError(sendInviteEmails(exchange.adminToken, "not-yet-sent"), "invalid-input");
+  });
+
+  it("sends a reminder to everyone who has not opened, sent before or not", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    await sendInviteEmails(exchange.adminToken, "not-yet-sent");
+    await openMatch(token(exchange, "Cy"));
+
+    const summary = await sendInviteEmails(exchange.adminToken, "not-yet-opened");
+
+    expect(summary.sent).toBe(2);
+    expect(
+      google
+        .sentMessages()
+        .slice(3)
+        .map((message) => message.to),
+    ).toEqual(['"Ada" <ada@example.com>', '"Ben" <ben@example.com>']);
+  });
+
+  it("counts the daily limit one email at a time, so a short batch costs only what it sent", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    const eventId = (await organizerEvent(exchange.adminToken)).id;
+    // One email short of the day's allowance.
+    await consumeRateLimit(RATE_LIMITS.inviteEmails, eventId, RATE_LIMITS.inviteEmails.limit - 1);
+
+    await expectAppError(sendInviteEmails(exchange.adminToken, "not-yet-sent"), "rate-limited");
+
+    expect(google.sentMessages().map((message) => message.to)).toEqual(['"Ada" <ada@example.com>']);
+    const { participants } = await organizerEvent(exchange.adminToken);
+    expect(participants.map((p) => p.invitedVia)).toEqual(["EMAIL", null, null]);
   });
 
   it("stops and asks to reconnect when Google has revoked access", async () => {
@@ -330,7 +394,10 @@ describe("sending invitations", () => {
     await connect(exchange);
     google.tokenResponse = { status: 400, body: { error: "invalid_grant" } };
 
-    const error = await expectAppError(sendInviteEmails(exchange.adminToken), "email-unavailable");
+    const error = await expectAppError(
+      sendInviteEmails(exchange.adminToken, "not-yet-sent"),
+      "email-unavailable",
+    );
 
     expect(error.message).toContain("Connect it again");
     expect(google.sentMessages()).toEqual([]);
@@ -349,7 +416,10 @@ describe("sending invitations", () => {
       if (attempt === 1) await resetDraw(exchange.adminToken);
     };
 
-    const error = await expectAppError(sendInviteEmails(exchange.adminToken), "not-drawn");
+    const error = await expectAppError(
+      sendInviteEmails(exchange.adminToken, "not-yet-sent"),
+      "not-drawn",
+    );
 
     expect(error.message).toContain("One email had gone out.");
     // Ben's was already in flight; Cy's and Dee's were never attempted.
@@ -363,13 +433,16 @@ describe("sending invitations", () => {
 
   it("needs a draw, a connection and at least one address", async () => {
     const exchange = await createExchange(["Ada", "Ben", "Cy"]);
-    await expectAppError(sendInviteEmails(exchange.adminToken), "not-drawn");
+    await expectAppError(sendInviteEmails(exchange.adminToken, "not-yet-sent"), "not-drawn");
 
     await drawEvent(exchange.adminToken);
-    await expectAppError(sendInviteEmails(exchange.adminToken), "email-unavailable");
+    await expectAppError(
+      sendInviteEmails(exchange.adminToken, "not-yet-sent"),
+      "email-unavailable",
+    );
 
     await db().participant.updateMany({ data: { email: null } });
-    await expectAppError(sendInviteEmails(exchange.adminToken), "invalid-input");
+    await expectAppError(sendInviteEmails(exchange.adminToken, "not-yet-sent"), "invalid-input");
   });
 
   it("re-seals a version 1 token the first time it is used", async () => {
@@ -390,7 +463,7 @@ describe("sending invitations", () => {
     });
     google.tokenResponse = { status: 200, body: { access_token: "fresh-access" } };
 
-    await sendInviteEmails(exchange.adminToken);
+    await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
     const refresh = google.requests.find((request) => request.url.includes("/token"));
     expect(new URLSearchParams(refresh?.body).get("refresh_token")).toBe("legacy-refresh");
@@ -399,17 +472,41 @@ describe("sending invitations", () => {
 });
 
 describe("links the organizer passes along themselves", () => {
-  it("are recorded once, keeping the first time", async () => {
+  it("are recorded with the most recent time", async () => {
     const exchange = await createExchange();
     await drawEvent(exchange.adminToken);
 
     await markInvitedByLink(exchange.adminToken, id(exchange, "Ada"));
     const first = (await organizerEvent(exchange.adminToken)).participants[0];
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await markInvitedByLink(exchange.adminToken, id(exchange, "Ada"));
     const second = (await organizerEvent(exchange.adminToken)).participants[0];
 
     expect(first).toMatchObject({ invitedVia: "LINK" });
-    expect(second?.invitedAt).toEqual(first?.invitedAt);
+    expect(second?.invitedAt?.getTime()).toBeGreaterThan(first?.invitedAt?.getTime() ?? Infinity);
+  });
+
+  it("can be taken back, until the slip has been opened", async () => {
+    const exchange = await createExchange();
+    await drawEvent(exchange.adminToken);
+    const status = async (name: string) =>
+      (await organizerEvent(exchange.adminToken)).participants.find((p) => p.name === name);
+
+    await markInvitedByLink(exchange.adminToken, id(exchange, "Ada"));
+    await clearInvitation(exchange.adminToken, id(exchange, "Ada"));
+    expect(await status("Ada")).toMatchObject({ invitedAt: null, invitedVia: null });
+
+    await markInvitedByLink(exchange.adminToken, id(exchange, "Ben"));
+    await openMatch(token(exchange, "Ben"));
+    await clearInvitation(exchange.adminToken, id(exchange, "Ben"));
+    expect(await status("Ben")).toMatchObject({ invitedVia: "LINK" });
+
+    // Somebody else's exchange is out of reach.
+    const other = await createExchange();
+    await drawEvent(other.adminToken);
+    await markInvitedByLink(other.adminToken, id(other, "Ada"));
+    await clearInvitation(exchange.adminToken, id(other, "Ada"));
+    expect((await organizerEvent(other.adminToken)).participants[0]?.invitedVia).toBe("LINK");
   });
 
   it("cannot slip in beside a reset", async () => {

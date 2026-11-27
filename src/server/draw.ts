@@ -84,7 +84,8 @@ async function drawAndSave(
     new Set(keep.keys()),
   );
   if (violations.length > 0) {
-    throw new Error(`Refusing to save an invalid draw: ${violations.join("; ")}`);
+    // The details name who gives to whom, so they stay out of the message and out of the logs.
+    throw new Error(`Refusing to save a draw that breaks ${violations.length} rule(s)`);
   }
 
   const givers = ids.filter((id) => !keep.has(id));

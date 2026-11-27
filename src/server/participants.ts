@@ -97,14 +97,20 @@ export async function updateParticipant(
   details: ParticipantDetails,
 ): Promise<void> {
   await withEventLock({ adminToken }, async (tx, event) => {
-    const taken = await namesInUse(tx, event.id, participantId);
-    if (taken.has(details.name.toLowerCase())) throw duplicateName(details.name);
-
-    const { count } = await tx.participant.updateMany({
+    const current = await tx.participant.findFirst({
       where: { id: participantId, eventId: event.id },
-      data: details,
+      select: { name: true },
     });
-    if (count === 0) throw notFound("person");
+    if (!current) throw notFound("person");
+
+    // Only a new name has to be free. Exchanges from version 1 can hold two names that differ
+    // only by case, and correcting one person's email must not trip over the other.
+    if (current.name.toLowerCase() !== details.name.toLowerCase()) {
+      const taken = await namesInUse(tx, event.id, participantId);
+      if (taken.has(details.name.toLowerCase())) throw duplicateName(details.name);
+    }
+
+    await tx.participant.update({ where: { id: participantId }, data: details });
   });
 }
 

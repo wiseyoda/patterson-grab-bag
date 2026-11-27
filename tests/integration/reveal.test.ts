@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { db } from "@/server/db";
 import { drawEvent, redrawEvent } from "@/server/draw";
+import { RATE_LIMITS } from "@/server/rate-limit";
 import { getParticipantView, openMatch, saveWishlist } from "@/server/reveal";
 
 import { createExchange, expectAppError, matchesByName, organizerEvent, token } from "./helpers";
@@ -68,21 +70,51 @@ describe("opening a match", () => {
   });
 
   it("is never contradicted by a redraw running at the same moment", async () => {
-    const exchange = await createExchange(["Ada", "Ben", "Cy", "Dee", "Eli", "Fay"]);
-    await drawEvent(exchange.adminToken);
+    // A fresh exchange each round: once Ada has opened, her match is kept and later redraws
+    // could not contradict it however they were timed.
+    for (let round = 0; round < 16; round++) {
+      const exchange = await createExchange(["Ada", "Ben", "Cy", "Dee", "Eli", "Fay"]);
+      await drawEvent(exchange.adminToken);
 
-    for (let round = 0; round < 6; round++) {
-      const [opened] = await Promise.all([
-        openMatch(token(exchange, "Ada")),
-        redrawEvent(exchange.adminToken).catch(() => undefined),
-      ]);
-      // Whatever order the two ran in, what Ada was shown is what the database now says.
+      // Alternate which request leaves first, to vary who reaches the lock first.
+      const open = () => openMatch(token(exchange, "Ada"));
+      const redraw = () => redrawEvent(exchange.adminToken);
+      let opening: ReturnType<typeof open>;
+      let redrawing: ReturnType<typeof redraw>;
+      if (round % 2 === 0) {
+        opening = open();
+        redrawing = redraw();
+      } else {
+        redrawing = redraw();
+        opening = open();
+      }
+      const [opened, redrawn] = await Promise.all([opening, redrawing]);
+
+      // Whatever order the two ran in, what Ada was shown is what the database now says...
       expect((await matchesByName(exchange.adminToken)).Ada).toBe(opened.recipientName);
+      // ...and the redraw either saw her slip as opened and kept it, or ran first and kept none.
+      expect(redrawn.kept).toBeLessThanOrEqual(1);
+      expect(redrawn.redrawn + redrawn.kept).toBe(6);
     }
   });
 });
 
 describe("wishlists", () => {
+  it("can be saved often, but not endlessly, and a made-up link costs nothing", async () => {
+    const exchange = await createExchange();
+
+    await expectAppError(saveWishlist("no-such-token-0000000000000000", "Socks"), "not-found");
+    expect(await db().rateLimitBucket.count()).toBe(0);
+
+    for (let save = 0; save < RATE_LIMITS.wishlist.limit; save++) {
+      await saveWishlist(token(exchange, "Ada"), `Draft ${save}`);
+    }
+    await expectAppError(saveWishlist(token(exchange, "Ada"), "One more"), "rate-limited");
+    // The limit is each participant's own.
+    await saveWishlist(token(exchange, "Ben"), "Socks");
+    expect((await getParticipantView(token(exchange, "Ada")))?.wishlist).toBe("Draft 59");
+  });
+
   it("are shown to the person who drew you, and to nobody else", async () => {
     const exchange = await createExchange(["Ada", "Ben", "Cy"]);
     await drawEvent(exchange.adminToken);

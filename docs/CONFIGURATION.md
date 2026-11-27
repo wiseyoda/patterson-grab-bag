@@ -32,8 +32,11 @@ That default is deliberate. A fresh clone runs with no env file at all, and a ma
 configured can only ever reach the throwaway local database, never a real one. In production
 (`NODE_ENV=production`) there is no default and the server refuses to start without it.
 
-There is one variable, not a separate "direct" URL for migrations. `prisma migrate` always targets
-exactly the database the app would use. To migrate a different database, say so explicitly:
+There is one variable, not a separate "direct" URL for migrations. But the Prisma CLI reads it
+from the real environment only, never from an env file: a `.env.local` can hold a production
+connection string without anyone remembering that it does (`vercel env pull` writes one), and a
+bare `pnpm db:migrate` must not be able to reach it. With nothing in the environment, migrations
+go to the local database. To migrate any other, name it:
 
 ```bash
 DATABASE_URL="postgresql://…" pnpm db:migrate
@@ -90,8 +93,9 @@ OAUTH_TOKEN_ENCRYPTION_KEY="<output of: openssl rand -base64 32>"
 # DATABASE_URL="postgresql://user:password@host:5432/database"
 ```
 
-Next.js and the Prisma CLI both load `.env.local`, then `.env`. Variables already present in the
-environment take precedence over both.
+Next.js loads `.env.local`, then `.env`; variables already present in the environment take
+precedence over both. The Prisma CLI loads neither ([why](#database_url)), so a `DATABASE_URL`
+set in an env file applies to the running app and not to `pnpm db:migrate`.
 
 ## Variables from version 1
 

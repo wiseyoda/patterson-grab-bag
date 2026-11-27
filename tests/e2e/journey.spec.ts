@@ -101,6 +101,21 @@ test("an exchange from first visit to opened slips", async ({ page, browser }) =
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(adaLink);
   });
 
+  await test.step('"sent" can be taken back when the message did not go', async () => {
+    await personRow(page, "Ada Lovelace").getByRole("button", { name: "Send again" }).click();
+    const dialog = page.getByRole("dialog", { name: "Send Ada their link" });
+    await expect(dialog).toContainText(/Marked as sent [A-Z][a-z]{2} \d+/);
+
+    await dialog.getByRole("button", { name: /mark as not sent/ }).click();
+    await expect(personRow(page, "Ada Lovelace")).toContainText("Not sent yet");
+    await expect(dialog).not.toContainText("Marked as sent");
+
+    // Send it properly this time.
+    await dialog.getByRole("button", { name: /Copy a message with the link/ }).click();
+    await expect(page.getByText("Message copied")).toBeVisible();
+    await expect(personRow(page, "Ada Lovelace")).toContainText(/Sent [A-Z][a-z]{2} \d+/);
+  });
+
   let drawn = "";
   await test.step("Ada unfolds her slip in her own browser", async () => {
     const adasBrowser = await browser.newContext();
