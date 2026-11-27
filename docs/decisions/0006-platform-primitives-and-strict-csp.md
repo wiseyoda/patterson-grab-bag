@@ -16,7 +16,8 @@ Use what the browser provides and write the small remainder by hand.
 - Dialogs are the native `<dialog>` element with `showModal()`.
 - Toasts, fields, buttons and the dialog wrapper are a few hundred lines in `src/components/ui`.
 - Styling is Tailwind with a closed set of design tokens.
-- `motion` is the only UI dependency, used for the spring that unfolds the slip.
+- Animation is CSS: transitions, keyframes, and a spring written as a `linear()` easing curve for
+  the slip unfolding. There is no animation library.
 
 The policy is `script-src 'self' 'nonce-…' 'strict-dynamic'`, with stylesheets requiring the nonce
 too. It is set in `src/proxy.ts`.
@@ -26,7 +27,8 @@ too. It is set in `src/proxy.ts`.
 - Focus trapping, Escape handling, the inert background and stacking order are the browser's
   responsibility, and the browser gets them right.
 - Nothing in the page injects styles, so the strict policy holds without exceptions for libraries.
-- Fewer dependencies to update, audit and ship.
+- Fewer dependencies to update, audit and ship. The runtime dependencies beyond Next.js, React and
+  Prisma are an icon set, a schema validator and two class-name helpers.
 - Every page is rendered per request, because a prerendered page cannot carry a fresh nonce. For
   an app whose pages are all personal and dynamic anyway, that costs nothing.
 - Inline `style` attributes are allowed, because animated elements are server-rendered with them.

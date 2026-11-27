@@ -107,9 +107,9 @@ Motion is used where it shows what changed, and nowhere else.
 | A dialog opens                   | Fades and rises 12px (slides up as a sheet on phones)                                          | Shows where it came from                                     |
 | Progress bars                    | Width eases to the new value                                                                   | Shows that the number moved                                  |
 
-There are no hover lifts, no scroll-triggered reveals and no looping decoration. With
-`prefers-reduced-motion`, CSS animations and transitions are reduced to a single frame and the
-slip opens without the spring.
+There are no hover lifts, no scroll-triggered reveals and no looping decoration. All of it is CSS
+(the slip's spring is a `linear()` easing curve sampled from a damped spring), so with
+`prefers-reduced-motion` every animation and transition collapses to a single frame.
 
 ## Components
 

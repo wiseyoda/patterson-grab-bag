@@ -75,8 +75,6 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expectNoViolations(page, "slip, folded");
 
       await unfoldSlip(page);
-      // The unfolding is spring-driven from script, which `getAnimations` cannot see.
-      await page.waitForTimeout(1_800);
       await expectNoViolations(page, "slip, unfolded");
     });
   });
