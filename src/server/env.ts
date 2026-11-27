@@ -6,26 +6,32 @@ import { z } from "zod";
  * Server configuration, read from the environment once and validated.
  *
  * Nothing here is exposed to the browser: there are no `NEXT_PUBLIC_` variables in this app.
- * `.env.example` documents every variable.
+ * `docs/CONFIGURATION.md` documents every variable.
  */
+
+/**
+ * The database started by `pnpm db:up` (see `compose.yaml`). Outside production this is the
+ * default, so a fresh clone runs without any env file, and a forgotten variable can never point
+ * a development machine at real data. Production has no default: it must be configured.
+ */
+export const LOCAL_DATABASE_URL = "postgresql://grab_bag:grab_bag@127.0.0.1:5547/grab_bag";
 
 const base64Key = z.string().refine((value) => Buffer.from(value, "base64").length === 32, {
   error: "must be 32 random bytes, base64 encoded (generate with: openssl rand -base64 32)",
 });
 
-const absoluteUrl = z
-  .url({ protocol: /^https?$/ })
-  .transform((value) => value.replace(/\/+$/, ""));
+const absoluteUrl = z.url({ protocol: /^https?$/ }).transform((value) => value.replace(/\/+$/, ""));
 
 const blankToUndefined = (value: unknown): unknown =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 
-const optional = <T extends z.ZodType>(schema: T) => z.preprocess(blankToUndefined, schema.optional());
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(blankToUndefined, schema.optional());
 
 const schema = z.object({
   DATABASE_URL: z.url({
     protocol: /^postgres(ql)?$/,
-    error: "must be a postgres:// connection string",
+    error: "is required in production and must be a postgres:// connection string",
   }),
   /** Public origin of the deployment. Optional on Vercel, where it is derived. */
   APP_URL: optional(absoluteUrl),
@@ -56,7 +62,11 @@ export function env(): Env {
 
 /** Exported for tests; the app calls `env()`. */
 export function parseEnv(source: Record<string, string | undefined>): Env {
-  const result = schema.safeParse(source);
+  const isProduction = source.NODE_ENV === "production";
+  const result = schema.safeParse({
+    ...source,
+    DATABASE_URL: source.DATABASE_URL ?? (isProduction ? undefined : LOCAL_DATABASE_URL),
+  });
   if (!result.success) {
     const problems = result.error.issues
       .map((issue) => `  ${issue.path.join(".")}: ${issue.message}`)

@@ -39,9 +39,11 @@ class FakeGoogle {
   }
 
   install(): void {
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const respond = (input: RequestInfo | URL, init?: RequestInit): Response => {
       const url = input instanceof Request ? input.url : input.toString();
-      const body = init?.body instanceof URLSearchParams ? init.body.toString() : String(init?.body ?? "");
+      const sent = init?.body;
+      const body =
+        sent instanceof URLSearchParams ? sent.toString() : typeof sent === "string" ? sent : "";
       this.requests.push({ url, body, headers: new Headers(init?.headers) });
 
       if (url.includes("/token")) {
@@ -55,11 +57,19 @@ class FakeGoogle {
         });
       }
       return new Response(null, { status: 404 });
-    });
+    };
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      Promise.resolve(respond(input, init)),
+    );
   }
 
-  grant(email = "organizer@gmail.com", scope = "openid email https://www.googleapis.com/auth/gmail.send"): void {
-    const claims = Buffer.from(JSON.stringify({ email, email_verified: true })).toString("base64url");
+  grant(
+    email = "organizer@gmail.com",
+    scope = "openid email https://www.googleapis.com/auth/gmail.send",
+  ): void {
+    const claims = Buffer.from(JSON.stringify({ email, email_verified: true })).toString(
+      "base64url",
+    );
     this.tokenResponse = {
       status: 200,
       body: {
@@ -78,7 +88,9 @@ class FakeGoogle {
         const { raw } = JSON.parse(request.body) as { raw: string };
         const mime = Buffer.from(raw, "base64url").toString("utf8");
         const header = (name: string) => new RegExp(`^${name}: (.*)$`, "m").exec(mime)?.[1] ?? "";
-        const textPart = mime.split("Content-Transfer-Encoding: base64\r\n\r\n")[1]?.split("\r\n--")[0];
+        const textPart = mime
+          .split("Content-Transfer-Encoding: base64\r\n\r\n")[1]
+          ?.split("\r\n--")[0];
         return {
           to: header("To"),
           subject: header("Subject"),

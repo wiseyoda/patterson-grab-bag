@@ -61,7 +61,9 @@ async function insertVersion1Data(client: pg.Client): Promise<void> {
     id: string,
     eventId: string,
     name: string,
-    extra: Partial<Record<"email" | "phone" | "assignedToId" | "status" | "notifiedAt" | "viewedAt", string>> = {},
+    extra: Partial<
+      Record<"email" | "phone" | "assignedToId" | "status" | "notifiedAt" | "viewedAt", string>
+    > = {},
   ) =>
     client.query(
       `INSERT INTO "Participant" ("id","eventId","name","email","phone","accessToken","assignedToId","notificationStatus","notifiedAt","viewedAt","createdAt","updatedAt")
@@ -192,7 +194,16 @@ describe("upgrading a version 1 database", () => {
 
     const { stdout } = await run(
       "pnpm",
-      ["exec", "prisma", "migrate", "diff", "--from-config-datasource", "--to-schema", "prisma/schema.prisma", "--script"],
+      [
+        "exec",
+        "prisma",
+        "migrate",
+        "diff",
+        "--from-config-datasource",
+        "--to-schema",
+        "prisma/schema.prisma",
+        "--script",
+      ],
       { cwd: root, env: { ...process.env, DATABASE_URL: url } },
     );
     expect(stdout).toContain("-- This is an empty migration.");
@@ -200,7 +211,7 @@ describe("upgrading a version 1 database", () => {
 
   it("keeps a drawn exchange intact", async () => {
     await withClient(url, async (client) => {
-      const event = await client.query(
+      const event = await client.query<{ drawnAt: Date | null }>(
         `SELECT "name","adminToken","budget","eventDate"::text AS "eventDate","rules",
                 "drawnAt" AT TIME ZONE 'UTC' AS "drawnAt", pg_typeof("id")::text AS "idType"
          FROM "Event" WHERE "id" = $1`,
@@ -271,9 +282,23 @@ describe("upgrading a version 1 database", () => {
         [IDS.openEvent, IDS.brokenEvent],
       );
       expect(events.rows).toEqual([
-        { name: "Half-finished", budget: null, eventDate: null, drawnAt: null, assigned: 0, opened: 0 },
+        {
+          name: "Half-finished",
+          budget: null,
+          eventDate: null,
+          drawnAt: null,
+          assigned: 0,
+          opened: 0,
+        },
         // Blank strings in optional fields become NULL.
-        { name: "Wolfe White Elephant 2025", budget: null, eventDate: null, drawnAt: null, assigned: 0, opened: 0 },
+        {
+          name: "Wolfe White Elephant 2025",
+          budget: null,
+          eventDate: null,
+          drawnAt: null,
+          assigned: 0,
+          opened: 0,
+        },
       ]);
     });
   });
@@ -284,12 +309,20 @@ describe("upgrading a version 1 database", () => {
         `SELECT "gmailAddress", "refreshTokenCiphertext", "eventId"::text AS "eventId" FROM "GmailCredential"`,
       );
       expect(rows).toHaveLength(1);
-      const credential = rows[0] as { gmailAddress: string; refreshTokenCiphertext: string; eventId: string };
+      const credential = rows[0] as {
+        gmailAddress: string;
+        refreshTokenCiphertext: string;
+        eventId: string;
+      };
 
       expect(credential.gmailAddress).toBe("organizer@gmail.com");
       expect(credential.refreshTokenCiphertext).toMatch(/^v1\./);
       expect(
-        new Sealer(KEY).open(credential.refreshTokenCiphertext, "gmail-refresh-token", credential.eventId),
+        new Sealer(KEY).open(
+          credential.refreshTokenCiphertext,
+          "gmail-refresh-token",
+          credential.eventId,
+        ),
       ).toBe("1//refresh-token");
 
       const columns = await client.query(
@@ -351,7 +384,9 @@ describe("upgrading a version 1 database", () => {
          WHERE table_name = 'Event' AND column_name IN ('isLocked', 'drawnAt')`,
       );
       expect(columns.rows).toEqual([{ column_name: "isLocked" }]);
-      expect((await client.query(`SELECT count(*)::int AS n FROM "OAuthState"`)).rows[0]).toEqual({ n: 0 });
+      expect((await client.query(`SELECT count(*)::int AS n FROM "OAuthState"`)).rows[0]).toEqual({
+        n: 0,
+      });
     });
   });
 });

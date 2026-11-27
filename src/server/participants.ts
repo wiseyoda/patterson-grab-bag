@@ -120,8 +120,5 @@ export async function removeParticipant(adminToken: string, participantId: strin
 }
 
 function rosterFull(): AppError {
-  return new AppError(
-    "limit-reached",
-    `An exchange can have up to ${LIMITS.participants} people.`,
-  );
+  return new AppError("limit-reached", `An exchange can have up to ${LIMITS.participants} people.`);
 }

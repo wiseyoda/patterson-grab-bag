@@ -27,7 +27,12 @@ describe("eventDetailsSchema", () => {
   });
 
   it("turns blank optional fields into null", () => {
-    const parsed = eventDetailsSchema.parse({ name: "Office", eventDate: "", budget: " ", rules: "" });
+    const parsed = eventDetailsSchema.parse({
+      name: "Office",
+      eventDate: "",
+      budget: " ",
+      rules: "",
+    });
     expect(parsed).toEqual({ name: "Office", eventDate: null, budget: null, rules: null });
   });
 
@@ -69,7 +74,11 @@ describe("participantDetailsSchema", () => {
   });
 
   it("rejects contact details that would not work", () => {
-    const result = participantDetailsSchema.safeParse({ name: "Bill", email: "bill@", phone: "abc" });
+    const result = participantDetailsSchema.safeParse({
+      name: "Bill",
+      email: "bill@",
+      phone: "abc",
+    });
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(fieldErrorsFrom(result.error)).toEqual({
@@ -106,10 +115,13 @@ describe("tokenSchema", () => {
     expect(tokenSchema.safeParse("q7JrN0v3mXkP9sT2bYhW5cZ8dLfG1aVu").success).toBe(true);
   });
 
-  it.each(["", "short", "has spaces in the middle of it ok", "../../etc/passwd-aaaaaaaaaa", "a".repeat(65)])(
-    "rejects %j",
-    (value) => {
-      expect(tokenSchema.safeParse(value).success).toBe(false);
-    },
-  );
+  it.each([
+    "",
+    "short",
+    "has spaces in the middle of it ok",
+    "../../etc/passwd-aaaaaaaaaa",
+    "a".repeat(65),
+  ])("rejects %j", (value) => {
+    expect(tokenSchema.safeParse(value).success).toBe(false);
+  });
 });

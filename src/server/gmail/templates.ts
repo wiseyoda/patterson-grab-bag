@@ -56,7 +56,8 @@ export function renderInviteEmail(context: InviteContext): RenderedEmail {
       ],
       details,
       button: { label: "See who you drew", href: context.link },
-      footnote: "This link is yours alone. Anyone who has it can see your match, so keep it to yourself.",
+      footnote:
+        "This link is yours alone. Anyone who has it can see your match, so keep it to yourself.",
     }),
   };
 }

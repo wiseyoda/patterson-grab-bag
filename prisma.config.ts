@@ -9,15 +9,17 @@ for (const file of [".env.local", ".env"]) {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
+// Same rule as src/server/env.ts: with nothing configured, use the local database from
+// compose.yaml. The CLI can therefore never migrate a real database by accident; that takes an
+// explicit DATABASE_URL.
+const LOCAL_DATABASE_URL = "postgresql://grab_bag:grab_bag@127.0.0.1:5547/grab_bag";
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
   },
   datasource: {
-    // One variable, on purpose: the CLI migrates exactly the database the app would use, and
-    // nothing else. Not validated here because `prisma generate` runs on install, before any
-    // database exists.
-    url: process.env.DATABASE_URL ?? "",
+    url: process.env.DATABASE_URL ?? LOCAL_DATABASE_URL,
   },
 });

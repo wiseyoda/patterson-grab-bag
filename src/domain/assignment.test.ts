@@ -70,19 +70,17 @@ const key = (assignment: ReadonlyMap<string, string>): string =>
     .join(",");
 
 /** A random group with random exclusions: the input space for the property tests. */
-const scenario = fc
-  .integer({ min: MIN_PARTICIPANTS, max: 7 })
-  .chain((size) => {
-    const ids = people(size);
-    const pair = fc
-      .tuple(fc.constantFrom(...ids), fc.constantFrom(...ids))
-      .filter(([a, b]) => a !== b);
-    return fc.record({
-      participants: fc.constant(ids),
-      exclusions: fc.array(pair, { maxLength: size * 2 }),
-      seed: fc.integer(),
-    });
+const scenario = fc.integer({ min: MIN_PARTICIPANTS, max: 7 }).chain((size) => {
+  const ids = people(size);
+  const pair = fc
+    .tuple(fc.constantFrom(...ids), fc.constantFrom(...ids))
+    .filter(([a, b]) => a !== b);
+  return fc.record({
+    participants: fc.constant(ids),
+    exclusions: fc.array(pair, { maxLength: size * 2 }),
+    seed: fc.integer(),
   });
+});
 
 describe("drawNames", () => {
   it("gives everyone exactly one recipient who is not themselves", () => {
@@ -120,7 +118,6 @@ describe("drawNames", () => {
         const { participants, exclusions, seed } = input;
         const first = drawNames({ participants, exclusions, random: seededRandom(seed) });
         fc.pre(first.ok);
-        if (!first.ok) return;
 
         const keep = new Map([...first.assignment].slice(0, keepCount));
         const redraw = drawNames({
@@ -207,12 +204,12 @@ describe("drawNames", () => {
 
   it("rejects malformed requests loudly", () => {
     expect(() => drawNames({ participants: ["a", "a", "b"] })).toThrow(InvalidDrawRequestError);
-    expect(() =>
-      drawNames({ participants: people(3), keep: new Map([["p0", "p0"]]) }),
-    ).toThrow(InvalidDrawRequestError);
-    expect(() =>
-      drawNames({ participants: people(3), keep: new Map([["p0", "ghost"]]) }),
-    ).toThrow(InvalidDrawRequestError);
+    expect(() => drawNames({ participants: people(3), keep: new Map([["p0", "p0"]]) })).toThrow(
+      InvalidDrawRequestError,
+    );
+    expect(() => drawNames({ participants: people(3), keep: new Map([["p0", "ghost"]]) })).toThrow(
+      InvalidDrawRequestError,
+    );
     expect(() =>
       drawNames({
         participants: people(4),

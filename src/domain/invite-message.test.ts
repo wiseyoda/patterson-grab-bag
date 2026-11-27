@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { inviteMessage, inviteSubject, mailtoHref, smsHref, type InviteContext } from "./invite-message";
+import {
+  inviteMessage,
+  inviteSubject,
+  mailtoHref,
+  smsHref,
+  type InviteContext,
+} from "./invite-message";
 import { parsePlainDate } from "./plain-date";
 
 const context: InviteContext = {
@@ -27,7 +33,9 @@ describe("inviteMessage", () => {
 
   it("leaves out details the organizer did not set", () => {
     const message = inviteMessage({ ...context, eventDate: null, budget: null });
-    expect(message.split("\n")[0]).toBe("Hi Katie! Names have been drawn for Wolfe Secret Santa 2026.");
+    expect(message.split("\n")[0]).toBe(
+      "Hi Katie! Names have been drawn for Wolfe Secret Santa 2026.",
+    );
   });
 });
 

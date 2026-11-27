@@ -43,7 +43,9 @@ export async function createExchange(
   return {
     adminToken,
     ids: Object.fromEntries(event.participants.map((person) => [person.name, person.id])),
-    tokens: Object.fromEntries(event.participants.map((person) => [person.name, person.accessToken])),
+    tokens: Object.fromEntries(
+      event.participants.map((person) => [person.name, person.accessToken]),
+    ),
   };
 }
 
@@ -65,7 +67,10 @@ export async function matchesByName(adminToken: string): Promise<Record<string, 
 }
 
 /** Asserts that a promise rejects with an `AppError` carrying the given code. */
-export async function expectAppError(promise: Promise<unknown>, code: ErrorCode): Promise<AppError> {
+export async function expectAppError(
+  promise: Promise<unknown>,
+  code: ErrorCode,
+): Promise<AppError> {
   const error = await promise.then(
     () => undefined,
     (reason: unknown) => reason,

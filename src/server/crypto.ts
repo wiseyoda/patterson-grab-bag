@@ -103,7 +103,13 @@ export class Sealer {
   }
 
   #keyFor(purpose: SealPurpose): Buffer {
-    const derived = hkdfSync("sha256", this.#masterKey, Buffer.alloc(0), `grab-bag/${purpose}`, KEY_BYTES);
+    const derived = hkdfSync(
+      "sha256",
+      this.#masterKey,
+      Buffer.alloc(0),
+      `grab-bag/${purpose}`,
+      KEY_BYTES,
+    );
     return Buffer.from(derived);
   }
 }

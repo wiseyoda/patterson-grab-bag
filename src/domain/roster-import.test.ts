@@ -22,7 +22,8 @@ describe("parseRoster", () => {
   });
 
   it("does not care which column the email and phone are in", () => {
-    const text = "sam@example.com, Sam Rivera, (412) 555-0100\nAlex Kim; +1 412 555 0101; alex@example.com";
+    const text =
+      "sam@example.com, Sam Rivera, (412) 555-0100\nAlex Kim; +1 412 555 0101; alex@example.com";
 
     expect(parseRoster(text).entries).toEqual([
       { name: "Sam Rivera", email: "sam@example.com", phone: "(412) 555-0100" },
@@ -39,7 +40,9 @@ describe("parseRoster", () => {
   });
 
   it("reads the format email clients use", () => {
-    expect(parseRoster('"Katie Patterson" <katie@example.com>\nBill Wolfe 412-555-0147').entries).toEqual([
+    expect(
+      parseRoster('"Katie Patterson" <katie@example.com>\nBill Wolfe 412-555-0147').entries,
+    ).toEqual([
       { name: "Katie Patterson", email: "katie@example.com", phone: null },
       { name: "Bill Wolfe", email: null, phone: "412-555-0147" },
     ]);

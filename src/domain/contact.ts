@@ -42,12 +42,27 @@ export function initials(name: string): string {
   const first = words[0];
   if (!first) return "?";
   const last = words.length > 1 ? words[words.length - 1] : undefined;
-  return [first, last]
-    .map((word) => (word ? ([...word][0]?.toUpperCase() ?? "") : ""))
-    .join("");
+  return [first, last].map((word) => (word ? firstCharacter(word).toUpperCase() : "")).join("");
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The first character as a reader sees it, so accents and emoji are never cut in half. */
+function firstCharacter(word: string): string {
+  for (const { segment } of graphemes.segment(word)) return segment;
+  return "";
 }
 
 /** First name for greetings: "Katie Patterson" gives "Katie". */
 export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? name;
+}
+
+/**
+ * What to write on a small slip of paper: the whole name if it is short ("Grandma Jo"),
+ * otherwise just the first name ("Katie" for "Katie Patterson").
+ */
+export function slipLabel(name: string): string {
+  const tidy = name.trim().replace(/\s+/g, " ");
+  return tidy.length <= 12 ? tidy : firstName(tidy);
 }

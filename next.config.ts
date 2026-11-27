@@ -12,8 +12,8 @@ const nextConfig: NextConfig = {
    * Static security headers. The Content-Security-Policy carries a per-request nonce, so it is
    * set in `src/proxy.ts` instead.
    */
-  async headers() {
-    return [
+  headers() {
+    return Promise.resolve([
       {
         source: "/:path*",
         headers: [
@@ -40,7 +40,7 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "private, no-store" },
         ],
       },
-    ];
+    ]);
   },
 };
 

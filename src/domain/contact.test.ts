@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { firstName, initials, normalizeEmail, normalizePhone, phoneForLink } from "./contact";
+import {
+  firstName,
+  initials,
+  normalizeEmail,
+  normalizePhone,
+  phoneForLink,
+  slipLabel,
+} from "./contact";
 
 describe("normalizeEmail", () => {
   it("trims and lower-cases", () => {
@@ -58,5 +65,17 @@ describe("initials and firstName", () => {
 
   it("falls back for an empty name", () => {
     expect(initials("   ")).toBe("?");
+  });
+});
+
+describe("slipLabel", () => {
+  it.each([
+    ["Grandma Jo", "Grandma Jo"],
+    ["Katie Patterson", "Katie"],
+    ["  Uncle   Dev ", "Uncle Dev"],
+    ["Bartholomew", "Bartholomew"],
+    ["Maximilian-Alexander", "Maximilian-Alexander"],
+  ])("writes %j as %j", (name, expected) => {
+    expect(slipLabel(name)).toBe(expected);
   });
 });

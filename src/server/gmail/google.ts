@@ -161,7 +161,9 @@ export class GoogleClient {
     );
   }
 
-  async #requestTokens(parameters: Record<string, string>): Promise<z.output<typeof tokenResponse>> {
+  async #requestTokens(
+    parameters: Record<string, string>,
+  ): Promise<z.output<typeof tokenResponse>> {
     const response = await this.#fetch(TOKEN_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

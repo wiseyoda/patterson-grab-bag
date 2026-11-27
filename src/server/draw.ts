@@ -67,7 +67,9 @@ async function drawAndSave(
   const outcome = drawNames({ participants: ids, exclusions: roster.exclusions, keep });
 
   if (!outcome.ok) {
-    const names = new Map(roster.participants.map((participant) => [participant.id, participant.name]));
+    const names = new Map(
+      roster.participants.map((participant) => [participant.id, participant.name]),
+    );
     throw new AppError(
       "draw-impossible",
       describeDrawProblem(outcome.problem, (id) => names.get(id) ?? "Someone"),
@@ -122,9 +124,7 @@ export async function drawEvent(adminToken: string): Promise<{ participants: num
 }
 
 /** Draws again for everyone who has not opened their match. Opened matches stay as they are. */
-export async function redrawEvent(
-  adminToken: string,
-): Promise<{ redrawn: number; kept: number }> {
+export async function redrawEvent(adminToken: string): Promise<{ redrawn: number; kept: number }> {
   return withEventLock({ adminToken }, async (tx, event) => {
     if (!event.drawnAt) throw new AppError("not-drawn", "Names haven't been drawn yet.");
 
