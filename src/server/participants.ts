@@ -36,7 +36,7 @@ async function namesInUse(tx: Tx, eventId: string, exceptId?: string): Promise<S
 const duplicateName = (name: string): AppError =>
   new AppError(
     "conflict",
-    `There's already a ${name} on the list. Add a last name or initial to tell them apart.`,
+    `${name} is already on the list. Add a last name or an initial to tell two people apart.`,
   );
 
 export async function addParticipant(

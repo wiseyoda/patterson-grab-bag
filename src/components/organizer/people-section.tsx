@@ -87,7 +87,10 @@ export function PeopleSection({ event, origin }: PeopleSectionProps) {
           Nobody yet. Start with yourself, then add everyone else.
         </p>
       ) : (
-        <ul className="flex flex-col divide-y divide-line border-y border-line">
+        <ul
+          aria-label="People in this exchange"
+          className="flex flex-col divide-y divide-line border-y border-line"
+        >
           {event.participants.map((person) => (
             <PersonRow
               key={person.id}

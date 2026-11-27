@@ -50,12 +50,12 @@ export function RevealExperience({ accessToken, view }: RevealExperienceProps) {
           </p>
         </header>
         <EventDetails event={event} />
-        <section aria-label="Your wishlist" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3">
           <p className="text-ink-soft">
             While you wait, leave a few hints for whoever ends up drawing you.
           </p>
           <WishlistEditor accessToken={accessToken} wishlist={view.wishlist} />
-        </section>
+        </div>
       </div>
     );
   }
@@ -135,9 +135,9 @@ export function RevealExperience({ accessToken, view }: RevealExperienceProps) {
 
       <EventDetails event={event} />
 
-      <section aria-label="Your wishlist" className="w-full border-t border-line pt-6">
+      <div className="w-full border-t border-line pt-6">
         <WishlistEditor accessToken={accessToken} wishlist={view.wishlist} />
-      </section>
+      </div>
     </div>
   );
 }

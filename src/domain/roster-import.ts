@@ -43,7 +43,9 @@ const HEADER_WORDS = new Set([
   "email address",
 ]);
 
-const EMAIL_LIKE = /[^\s<>,;]+@[^\s<>,;]+/;
+// Anything with an "@" in it is an attempt at an email address, complete or not. It is never
+// part of a name.
+const EMAIL_LIKE = /[^\s<>,;]*@[^\s<>,;]*/;
 const TRAILING_PHONE = /^(.*?\S)\s+(\+?[\d(][\d\s().-]{5,}\d)$/;
 
 export function parseRoster(text: string): ParsedRoster {

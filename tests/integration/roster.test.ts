@@ -36,7 +36,9 @@ describe("roster", () => {
 
     const error = await expectAppError(addParticipant(adminToken, person("ada")), "conflict");
 
-    expect(error.message).toContain("already a ada on the list");
+    expect(error.message).toBe(
+      "ada is already on the list. Add a last name or an initial to tell two people apart.",
+    );
   });
 
   it("imports a list and skips names that are already there", async () => {

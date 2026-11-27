@@ -55,6 +55,19 @@ describe("parseRoster", () => {
     });
   });
 
+  it("never mistakes a broken email address for a name", () => {
+    expect(parseRoster("broken@\nJo, @nowhere.example\n@")).toEqual({
+      entries: [{ name: "Jo", email: null, phone: null }],
+      notices: [
+        { line: 1, message: `"broken@" doesn't look like an email address.` },
+        { line: 1, message: "No name on this line, so it was skipped." },
+        { line: 2, message: `"@nowhere.example" doesn't look like an email address.` },
+        { line: 3, message: `"@" doesn't look like an email address.` },
+        { line: 3, message: "No name on this line, so it was skipped." },
+      ],
+    });
+  });
+
   it("skips lines it cannot use and explains why", () => {
     const text = ["Alex", "alex@example.com", "alex", "x".repeat(61)].join("\n");
 
