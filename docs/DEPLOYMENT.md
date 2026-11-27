@@ -119,9 +119,16 @@ still had no match. Version 2 has no such state, so that exchange returns to set
 partial matches and the sent and viewed marks in it are cleared. The preflight below counts
 them, so you know before you start.
 
-The upgrade has been rehearsed three ways: against a recreated copy of the version 1 schema with
-representative data (`tests/integration/migrations.test.ts`, run in CI), against a schema-only copy
-of the real production database, and with the read-only preflight below run against production.
+How it has been checked:
+
+- `tests/integration/migrations.test.ts`, part of `pnpm check` and of CI, rebuilds the version 1 schema (transcribed
+  from the production database, including the changes that were never recorded as migrations),
+  fills it with representative data, and upgrades it with the migrations exactly as they are in
+  this repository.
+- Before the guard against cross-exchange assignments was added to its first lines, `0003` was
+  also run against a schema-only copy of the real production database, with no drift afterwards.
+- The first version of the preflight below was run, read-only, against production and reported
+  nothing blocking. It has gained checks since, so run it again before you upgrade.
 
 ### What the migrations do
 
