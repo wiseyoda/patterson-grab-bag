@@ -1,56 +1,73 @@
-# patterson-grab-bag
+# Grab Bag
 
-Status: archived; successor: none known. Monorepo of small experiments and prototypes, one project
-per `projects/<name>/`. Only project so far: `projects/secret-santa`, a Next.js 16 gift-exchange app
-with blind administration (admin can't see assignments).
+A Secret Santa organizer: Next.js 16 (App Router, Server Actions), React 19, Prisma 7 on Postgres,
+Tailwind 4, pnpm. Blind draw with exclusions, private links instead of accounts, wishlists.
 
-Read first: README.md -> `projects/secret-santa/docs/SPECS.md`. Never infer status from this file.
+Read first: `README.md`, then `docs/ARCHITECTURE.md`. For why something is the way it is:
+`docs/decisions/`.
 
 ## Commands
 
-Run from the project folder, e.g. `cd projects/secret-santa`:
-
 ```bash
-make setup     # npm install
-make fmt       # Prettier
-make lint      # ESLint
-make test      # Jest; single file: npm run test -- path/to/test.ts
-make run       # dev server
-make build     # production build
-make db-check / make db-migrate / make db-migrate-dev / make db-seed   # Prisma
+pnpm install            # also runs prisma generate
+pnpm db:up              # local Postgres (Docker) on 127.0.0.1:5547
+pnpm db:migrate         # apply migrations to the configured database
+pnpm dev                # http://localhost:3000, no env file needed
+pnpm db:seed [--drawn]  # demo exchange; prints its links (local databases only)
+
+pnpm check              # format:check + lint + typecheck + unit + integration. Run before "done".
+pnpm test               # unit; one file: pnpm vitest run --project unit src/domain/assignment.test.ts
+pnpm test:integration   # needs pnpm db:up
+PW_CHANNEL=chrome pnpm test:e2e   # browser tests on a production build, using installed Chrome
+pnpm format             # Prettier
 ```
 
 ## Layout
 
-- `projects/<name>/` -- one project per subdirectory, own deps and tooling (`src/`, `tests/`,
-  `docs/`, own `package.json`/`Makefile`); `shared/` is for cross-project utilities (empty so far)
-- `projects/secret-santa/src/lib/` -- `db.ts` (Prisma client), `derangement.ts` (no-self-assignment
-  algorithm), `gmail-auth.ts` + `gmail-send.ts` (Gmail OAuth email sending), `encryption.ts` (OAuth
-  token encryption), `env.ts`, `logger.ts` (writes to `error.log`)
-- `projects/secret-santa/src/app/api/` -- `events/` (create), `admin/[adminToken]/` (manage,
-  randomize, notify, resend), `reveal/[accessToken]/` (participant reveal)
-- Stack (secret-santa): Next.js 16 App Router, React 19, TypeScript, Prisma on Postgres (Vercel
-  Postgres/Prisma Accelerate), Tailwind 4 + shadcn/ui, Gmail API via Google OAuth for email,
-  Jest + ts-jest
+- `src/domain/` pure logic (draw algorithm, dates, parsing, Zod schemas). No I/O, no Node, no
+  React, no Next: ESLint enforces it.
+- `src/server/` services, Prisma client, sealing, Gmail, rate limiting. Every file begins with
+  `import "server-only"`.
+- `src/app/` pages, Server Actions (`actions.ts` beside each page), and two route handlers.
+- `src/components/` UI by screen (`landing`, `organizer`, `reveal`) plus `ui` primitives.
+- `prisma/` schema and hand-reviewed SQL migrations. `tests/integration`, `tests/e2e`.
 
 ## Rules
 
-- New project: own `README.md` describing stack/purpose, `src/`, `tests/`, `docs/` as needed. Keep
-  the repo root to docs and meta files only.
-- kebab-case directories, PascalCase classes/components, camelCase functions/variables (snake_case
-  for Python if a project uses it)
-- GUID-based access (secret-santa): admin/participant links are UUID tokens, no auth; admin
-  endpoints never expose assignment mappings; participant list locks after randomization
-- Never commit secrets; `.env.local` + `.env.example` template. Real vars per `src/lib/env.ts`:
-  `PRISMA_DATABASE_URL` (or `POSTGRES_PRISMA_URL`/`POSTGRES_URL`), `DIRECT_URL`, `GOOGLE_CLIENT_ID`,
-  `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `OAUTH_TOKEN_ENCRYPTION_KEY`
+- **The organizer must never receive a match.** Nothing returned to the organizer page may contain
+  `recipientId`, a recipient's name, or wishlist text. `tests/integration/blindness.test.ts` guards
+  this; run it after touching `src/server/events.ts`.
+- **A match leaves the server only through `openMatch`**, called by a Server Action on a tap. Never
+  from a page render or any `GET`.
+- **Never log or expose tokens** (`adminToken`, `accessToken`). Log ids.
+- Any operation that changes an exchange runs inside `withEventLock` (`src/server/event-lock.ts`).
+- Validate at the edge with a schema from `src/domain/schemas.ts`; services take clean, typed input.
+- Expected failures throw `AppError` with a message written for the person; let the rest propagate.
+- Read `process.env` only in `src/server/env.ts`. New variables are documented in
+  `docs/CONFIGURATION.md`.
+- Colors and fonts come from the tokens in `src/app/globals.css`. Tailwind's stock palette is
+  removed on purpose. The handwriting font is for names on slips only.
+- No `any`, no `!` assertions, American spelling, sentence case in the interface.
+- Conventional Commits.
 
 ## Traps
 
-- Debugging secret-santa: check `projects/secret-santa/error.log` first (`tail -50 ...error.log`);
-  server-side errors log there with timestamp, level, message, stack trace
-- `projects/secret-santa/.env.example` is stale (still lists `RESEND_API_KEY`) -- email moved from
-  Resend to Gmail via Google OAuth; trust `src/lib/env.ts` over the example file
+- `pnpm db:migrate` with no `DATABASE_URL` targets the local database. To migrate anything else the
+  URL has to be given explicitly on the command line. Never point it at production casually.
+- Prisma does not wrap migrations in a transaction. Multi-statement migrations must include their
+  own `BEGIN;` and `COMMIT;`.
+- `CHECK` constraints live only in migration SQL (Prisma does not model them); they are noted in
+  comments in `schema.prisma`.
+- Every page renders per request because the CSP nonce is per request. Do not add `loading.tsx`
+  above a page that can call `notFound()`: the response would be committed as `200` before the 404.
+- Nothing may inject `<style>` or `<script>` at runtime without the nonce; check before adding a UI
+  library (`docs/decisions/0006-platform-primitives-and-strict-csp.md`).
+- Dates: `eventDate` is a calendar date (`PlainDate`), not an instant. Do not pass it through
+  `new Date()` and local-time formatting.
+- Tests that run server modules under Vitest rely on the `server-only` alias in `vitest.config.ts`;
+  scripts run with `tsx --conditions=react-server` for the same reason.
+- Integration and e2e suites drop and recreate their own databases (`grab_bag_test`,
+  `grab_bag_e2e`) on the local server. They never touch `grab_bag`.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

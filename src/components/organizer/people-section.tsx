@@ -230,14 +230,15 @@ function PersonRow({ person, adminToken, isDrawn, onEdit, onSend }: PersonRowPro
     <li className={cn("flex items-center gap-3 py-3", removing && "opacity-50")}>
       <span
         aria-hidden="true"
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-wash text-sm font-semibold text-accent"
+        // Dropped on the very narrowest phones, where the name needs the room more.
+        className="hidden size-10 shrink-0 place-items-center rounded-full bg-accent-wash text-sm font-semibold text-accent min-[22.5rem]:grid"
       >
         {initials(person.name)}
       </span>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-center gap-2">
-          <span className="truncate font-medium">{person.name}</span>
+          <span className="min-w-0 font-medium wrap-anywhere sm:truncate">{person.name}</span>
           {person.hasWishlist ? (
             <span
               className="inline-flex shrink-0 items-center gap-1 text-xs text-ink-faint"

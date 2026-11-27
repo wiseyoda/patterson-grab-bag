@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Framework packages are released together and must move together.
+      next-and-react:
+        patterns: ["next", "eslint-config-next", "react", "react-dom", "@types/react*"]
+      prisma:
+        patterns: ["prisma", "@prisma/*"]
+      tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
