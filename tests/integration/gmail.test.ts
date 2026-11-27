@@ -271,7 +271,7 @@ describe("sending invitations", () => {
 
     const summary = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
-    expect(summary).toEqual({ sent: 2, failed: [], notAttempted: 0 });
+    expect(summary).toEqual({ sent: 2, failed: [], notAttempted: 0, stoppedBecause: null });
     const messages = google.sentMessages();
     expect(messages.map((message) => message.to)).toEqual([
       '"Ada" <ada@example.com>',
@@ -328,6 +328,7 @@ describe("sending invitations", () => {
       sent: 2,
       failed: [{ name: "Ben", reason: "Gmail wouldn't send to this address." }],
       notAttempted: 0,
+      stoppedBecause: null,
     });
     const ben = (await organizerEvent(exchange.adminToken)).participants[1];
     expect(ben?.invitedAt).toBeNull();
@@ -345,7 +346,7 @@ describe("sending invitations", () => {
     expect(first.failed).toEqual([
       { name: "Ben", reason: "Gmail is busy. Try again in a minute." },
     ]);
-    expect(second).toEqual({ sent: 1, failed: [], notAttempted: 0 });
+    expect(second).toEqual({ sent: 1, failed: [], notAttempted: 0, stoppedBecause: null });
     expect(google.sentMessages().map((message) => message.to)).toEqual([
       '"Ada" <ada@example.com>',
       '"Ben" <ben@example.com>',
@@ -381,11 +382,56 @@ describe("sending invitations", () => {
     // One email short of the day's allowance.
     await consumeRateLimit(RATE_LIMITS.inviteEmails, eventId, RATE_LIMITS.inviteEmails.limit - 1);
 
-    await expectAppError(sendInviteEmails(exchange.adminToken, "not-yet-sent"), "rate-limited");
+    const summary = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
+    // It stops, and says how far it got instead of only that it stopped.
+    expect(summary).toMatchObject({ sent: 1, failed: [], notAttempted: 2 });
+    expect(summary.stoppedBecause).toContain("That's a lot in a short time");
     expect(google.sentMessages().map((message) => message.to)).toEqual(['"Ada" <ada@example.com>']);
     const { participants } = await organizerEvent(exchange.adminToken);
     expect(participants.map((p) => p.invitedVia)).toEqual(["EMAIL", null, null]);
+  });
+
+  it("runs one batch at a time for an exchange", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+
+    // Two presses at once: a second tab, or an impatient organizer.
+    const outcomes = await Promise.allSettled([
+      sendInviteEmails(exchange.adminToken, "not-yet-sent"),
+      sendInviteEmails(exchange.adminToken, "not-yet-sent"),
+    ]);
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = outcomes.find((outcome) => outcome.status === "rejected");
+    expect(refused?.reason).toMatchObject({ code: "conflict" });
+    expect(google.sentMessages()).toHaveLength(3);
+
+    // The lease is handed back, so the next batch is not kept waiting.
+    await openMatch(token(exchange, "Ada"));
+    expect((await sendInviteEmails(exchange.adminToken, "not-yet-opened")).sent).toBe(2);
+  });
+
+  it("does not mistake a failure to save for a failure to send", async () => {
+    const exchange = await createExchange(["Ada", "Ben", "Cy"]);
+    await drawEvent(exchange.adminToken);
+    await connect(exchange);
+    // The database goes away just as the first email is on its way to Google.
+    const outage = vi.spyOn(db(), "$transaction");
+    google.duringSend = () => {
+      outage.mockRejectedValue(new Error("connection lost"));
+      return Promise.resolve();
+    };
+
+    const summary = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
+    outage.mockRestore();
+
+    expect(summary).toMatchObject({ sent: 1, failed: [], notAttempted: 2 });
+    expect(summary.stoppedBecause).toBe(
+      "Ada was emailed, but that couldn't be saved, so sending stopped. They still show as not sent.",
+    );
+    expect(google.sentMessages()).toHaveLength(1);
   });
 
   it("stops and asks to reconnect when Google has revoked access", async () => {
@@ -416,13 +462,11 @@ describe("sending invitations", () => {
       if (attempt === 1) await resetDraw(exchange.adminToken);
     };
 
-    const error = await expectAppError(
-      sendInviteEmails(exchange.adminToken, "not-yet-sent"),
-      "not-drawn",
-    );
+    const summary = await sendInviteEmails(exchange.adminToken, "not-yet-sent");
 
-    expect(error.message).toContain("One email had gone out.");
-    // Ben's was already in flight; Cy's and Dee's were never attempted.
+    // Ben's was already in flight and went; Cy's and Dee's were never attempted.
+    expect(summary).toMatchObject({ sent: 2, failed: [], notAttempted: 2 });
+    expect(summary.stoppedBecause).toContain("The draw was reset");
     expect(google.sentMessages()).toHaveLength(2);
     const event = await organizerEvent(exchange.adminToken);
     expect(event.drawnAt).toBeNull();

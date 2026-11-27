@@ -32,7 +32,8 @@ bias. The source is injectable so tests can be deterministic.
 - The organizer can be told why a draw is impossible before trying.
 - First draws, redraws with kept matches, and exclusions are one algorithm, not three.
 - Step 4 is valid but not uniform. Reaching it takes more than 18 people _and_ rules that leave
-  fewer than about one valid deal in a million: two large households who may only draw across.
+  fewer than about one valid deal in a million: two households of eleven or more who may only
+  draw from each other.
   The strategy used is recorded in the result and logged.
 - Step 3 costs memory and time that grow as 2^n, which is why it stops at 18 (a quarter of a
   million subsets, a few milliseconds). Eighteen is also the largest group whose arrangement

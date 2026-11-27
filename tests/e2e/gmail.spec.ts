@@ -1,4 +1,6 @@
-import { drawNames, expect, pasteList, startExchange, test } from "./support";
+import { databaseUrl, withClient } from "../integration/database";
+
+import { drawNames, expect, pasteList, personRow, startExchange, test } from "./support";
 
 /**
  * The two ends of connecting Gmail that happen in the browser: leaving for Google's consent
@@ -56,6 +58,46 @@ test.describe("connecting Gmail", () => {
     await expect(
       page.getByText("That took too long, so Gmail wasn't connected. Try again."),
     ).toBeVisible();
+  });
+
+  test("an error raised inside a dialog is shown in that dialog, and can be dismissed", async ({
+    page,
+  }) => {
+    const name = `Lapsed ${Date.now()}`;
+    await startExchange(page, name);
+    await pasteList(page, ["Ada, ada@example.com", "Ben", "Cy"]);
+    await drawNames(page);
+    // A connection whose stored token can no longer be opened, as after a key rotation.
+    await withClient(databaseUrl("grab_bag_e2e"), (client) =>
+      client.query(
+        `INSERT INTO "GmailCredential" ("id", "eventId", "gmailAddress", "refreshTokenCiphertext")
+         SELECT gen_random_uuid(), "id", 'organizer@gmail.com', 'v2.not.a.token'
+         FROM "Event" WHERE "name" = $1`,
+        [name],
+      ),
+    );
+    await page.reload();
+
+    await personRow(page, "Ada").getByRole("button", { name: "Send link" }).click();
+    const dialog = page.getByRole("dialog", { name: "Send Ada their link" });
+    await dialog.getByRole("button", { name: /Email it from your Gmail/ }).click();
+
+    // Inside the dialog: outside it, the message would be inert and under the backdrop.
+    const message = dialog.getByText("Gmail is no longer connected for this exchange.");
+    await expect(message).toBeVisible();
+    // It does not sit on top of the dialog's own controls.
+    const [messageBox, titleBox] = await Promise.all([
+      message.boundingBox(),
+      dialog.getByRole("heading", { name: "Send Ada their link" }).boundingBox(),
+    ]);
+    expect((messageBox?.y ?? 0) + (messageBox?.height ?? 0)).toBeLessThanOrEqual(titleBox?.y ?? 0);
+    // The dialog has moved on to what still works.
+    await expect(dialog.getByRole("link", { name: /Email it from your mail app/ })).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Dismiss" }).click();
+    await expect(message).toBeHidden();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
   });
 
   test("offers the device's mail app when Gmail is not connected", async ({ page }) => {

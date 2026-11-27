@@ -11,7 +11,7 @@ import { openGmailSession } from "./gmail/connection";
 import { GoogleApiError } from "./gmail/google";
 import { renderInviteEmail, renderOrganizerLinkEmail } from "./gmail/templates";
 import { log } from "./logger";
-import { enforceRateLimit, RATE_LIMITS } from "./rate-limit";
+import { consumeRateLimit, enforceRateLimit, RATE_LIMITS, releaseRateLimit } from "./rate-limit";
 
 /**
  * Getting each participant their private link, and keeping track of who has been sent one.
@@ -23,7 +23,10 @@ import { enforceRateLimit, RATE_LIMITS } from "./rate-limit";
 
 /** Who a batch of invitation emails goes to. Always limited to people with an email address. */
 export type InviteAudience =
-  /** Everyone who has not been sent their link yet. Safe to repeat: nobody is emailed twice. */
+  /**
+   * Everyone who has not been sent their link yet. Built to be repeated: each email is recorded
+   * as it goes, so a second run sends only what the first did not get to.
+   */
   | "not-yet-sent"
   /** Everyone who has not opened their slip, sent before or not: a reminder. */
   | "not-yet-opened"
@@ -34,74 +37,108 @@ export interface InviteEmailSummary {
   readonly sent: number;
   /** People whose email could not be sent, with a reason fit to show. */
   readonly failed: readonly { readonly name: string; readonly reason: string }[];
-  /** People the batch ran out of time for. Sending to "not-yet-sent" again picks them up. */
+  /** People the batch did not get to, because it stopped early. */
   readonly notAttempted: number;
+  /** Why the batch stopped early, in words fit to show, or `null` if it ran to the end. */
+  readonly stoppedBecause: string | null;
 }
 
 /**
- * How long a batch keeps starting new sends. A request has two minutes in all (`maxDuration` on
- * the organizer page) and a single send is given up on after twenty seconds, so stopping here
- * always leaves room to finish the email in flight and answer.
+ * How long a batch keeps starting new sends, measured from the start of the request. A request
+ * has two minutes (`maxDuration` on the organizer page). The last send to start may take twenty
+ * seconds and recording it may wait twenty-five for the event lock, which still ends in time.
  */
-const BATCH_TIME_BUDGET_MS = 90_000;
+const BATCH_TIME_BUDGET_MS = 60_000;
 
 /** Emails invitations from the organizer's connected Gmail account. */
 export async function sendInviteEmails(
   adminToken: string,
   audience: InviteAudience,
 ): Promise<InviteEmailSummary> {
+  const startedAt = Date.now();
   const event = await db().event.findUnique({
     where: { adminToken },
-    select: {
-      id: true,
-      name: true,
-      eventDate: true,
-      budget: true,
-      drawnAt: true,
-      participants: {
-        where: { email: { not: null }, ...audienceFilter(audience) },
-        orderBy: { createdAt: "asc" },
-        select: { id: true, name: true, email: true, accessToken: true },
-      },
-    },
+    select: { id: true, name: true, eventDate: true, budget: true, drawnAt: true },
   });
   if (!event) throw notFound("exchange");
   if (!event.drawnAt) {
     throw new AppError("not-drawn", "Draw names first, then send the invitations.");
   }
-  if (event.participants.length === 0) {
+  if (typeof audience === "object") return sendBatch(event, audience, startedAt);
+
+  // One batch per exchange at a time. Two running side by side (a second tab, an impatient
+  // second press) would read the same list and email everyone on it twice.
+  const lease = await consumeRateLimit(RATE_LIMITS.inviteBatch, event.id);
+  if (!lease.allowed) {
+    throw new AppError(
+      "conflict",
+      "Invitations are already being sent for this exchange. Give it a minute, then check who's left.",
+    );
+  }
+  try {
+    return await sendBatch(event, audience, startedAt);
+  } finally {
+    await releaseRateLimit(RATE_LIMITS.inviteBatch, event.id);
+  }
+}
+
+interface EventToInvite {
+  readonly id: string;
+  readonly name: string;
+  readonly eventDate: Date | null;
+  readonly budget: string | null;
+}
+
+async function sendBatch(
+  event: EventToInvite,
+  audience: InviteAudience,
+  startedAt: number,
+): Promise<InviteEmailSummary> {
+  // Read after the lease is held, so this list already reflects any batch that came before.
+  const recipients = await db().participant.findMany({
+    where: { eventId: event.id, email: { not: null }, ...audienceFilter(audience) },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, name: true, email: true, accessToken: true },
+  });
+  if (recipients.length === 0) {
     throw new AppError("invalid-input", "There's nobody left to email.");
   }
 
   const session = await openGmailSession(event.id);
-  const startedAt = Date.now();
 
   let sent = 0;
   const failed: { name: string; reason: string }[] = [];
-  // One at a time: Gmail throttles bursts, and a family-sized list finishes in seconds anyway.
-  for (const participant of event.participants) {
-    if (!participant.email) continue;
-    if (Date.now() - startedAt > BATCH_TIME_BUDGET_MS) break;
+  let stoppedBecause: string | null = null;
 
-    // Charged per email, as it goes: a batch that stops early has only spent what it sent.
-    await enforceRateLimit(RATE_LIMITS.inviteEmails, event.id);
-    const context: InviteContext = {
-      participantName: participant.name,
-      eventName: event.name,
-      eventDate: event.eventDate ? plainDateFromUtcDate(event.eventDate) : null,
-      budget: event.budget,
-      link: revealUrl(participant.accessToken),
-    };
+  // One at a time: Gmail throttles bursts, and a family-sized list finishes in seconds anyway.
+  for (const participant of recipients) {
+    if (!participant.email) continue;
+    if (Date.now() - startedAt > BATCH_TIME_BUDGET_MS) {
+      stoppedBecause = "Gmail was slow, so sending stopped before the request ran out of time.";
+      break;
+    }
+
     try {
+      // Charged per email, as it goes: a batch that stops early has only spent what it sent.
+      await enforceRateLimit(RATE_LIMITS.inviteEmails, event.id);
       await session.send(
         { address: participant.email, name: participant.name },
-        renderInviteEmail(context),
+        renderInviteEmail({
+          participantName: participant.name,
+          eventName: event.name,
+          eventDate: event.eventDate ? plainDateFromUtcDate(event.eventDate) : null,
+          budget: event.budget,
+          link: revealUrl(participant.accessToken),
+        } satisfies InviteContext),
       );
-      if (!(await recordInvitation(event.id, participant.id))) throw drawWasReset(sent);
-      sent++;
     } catch (error) {
-      // Losing Gmail access fails every remaining send too, so stop and report that instead.
-      if (error instanceof AppError) throw error;
+      if (error instanceof AppError) {
+        // The daily limit, or Gmail access withdrawn: every remaining send would fail the same
+        // way. If nothing has gone out there is nothing to summarize, so just say why.
+        if (sent === 0 && failed.length === 0) throw error;
+        stoppedBecause = error.message;
+        break;
+      }
       log.error("invite.email.failed", error, { eventId: event.id, participantId: participant.id });
       failed.push({
         name: participant.name,
@@ -110,12 +147,32 @@ export async function sendInviteEmails(
             ? "Gmail is busy. Try again in a minute."
             : "Gmail wouldn't send to this address.",
       });
+      continue;
+    }
+
+    // The email has gone, whatever happens next: it counts as sent from here on.
+    sent++;
+    const recorded = await recordInvitation(event.id, participant.id);
+    if (recorded === "draw-was-reset") {
+      stoppedBecause =
+        "The draw was reset while invitations were being sent, so sending stopped. Draw names again, then send them to everyone.";
+      break;
+    }
+    if (recorded === "not-saved") {
+      stoppedBecause = `${participant.name} was emailed, but that couldn't be saved, so sending stopped. They still show as not sent.`;
+      break;
     }
   }
 
-  const notAttempted = event.participants.length - sent - failed.length;
-  log.info("invite.emails.sent", { eventId: event.id, sent, failed: failed.length, notAttempted });
-  return { sent, failed, notAttempted };
+  const notAttempted = recipients.length - sent - failed.length;
+  log.info("invite.emails.sent", {
+    eventId: event.id,
+    sent,
+    failed: failed.length,
+    notAttempted,
+    stoppedEarly: stoppedBecause !== null,
+  });
+  return { sent, failed, notAttempted, stoppedBecause };
 }
 
 function audienceFilter(audience: InviteAudience) {
@@ -125,30 +182,36 @@ function audienceFilter(audience: InviteAudience) {
 }
 
 /**
- * Marks one emailed invitation, unless the draw was reset while the email was going out.
+ * Marks one emailed invitation as sent.
  *
  * A batch takes seconds and a reset can land in the middle of it. Recording under the event lock
- * keeps the rule that nobody is "invited" before a draw; the caller stops the batch on `false`,
- * so at most the one email already in flight goes out after a reset.
+ * keeps the rule that nobody is "invited" before a draw: after a reset the mark is not made and
+ * the caller stops, so at most the one email already in flight goes out.
+ *
+ * The email has left by the time this runs, so a failure to save must not be mistaken for a
+ * failure to send. It is tried twice, then reported as its own outcome.
  */
-function recordInvitation(eventId: string, participantId: string): Promise<boolean> {
-  return withEventLock({ eventId }, async (tx, event) => {
-    if (!event.drawnAt) return false;
-    await tx.participant.updateMany({
-      where: { id: participantId, eventId },
-      data: { invitedAt: new Date(), invitedVia: "EMAIL" },
-    });
-    return true;
-  });
-}
-
-function drawWasReset(sent: number): AppError {
-  const alreadyOut =
-    sent === 0 ? "" : sent === 1 ? " One email had gone out." : ` ${sent} emails had gone out.`;
-  return new AppError(
-    "not-drawn",
-    `The draw was reset while invitations were being sent, so sending stopped.${alreadyOut} Draw names again, then send them to everyone.`,
-  );
+async function recordInvitation(
+  eventId: string,
+  participantId: string,
+): Promise<"recorded" | "draw-was-reset" | "not-saved"> {
+  for (const attempt of [1, 2]) {
+    try {
+      return await withEventLock({ eventId }, async (tx, event) => {
+        if (!event.drawnAt) return "draw-was-reset";
+        await tx.participant.updateMany({
+          where: { id: participantId, eventId },
+          data: { invitedAt: new Date(), invitedVia: "EMAIL" },
+        });
+        return "recorded";
+      });
+    } catch (error) {
+      // The exchange was deleted mid-batch: there is nothing left to send for.
+      if (error instanceof AppError) return "draw-was-reset";
+      log.error("invite.record.failed", error, { eventId, participantId, attempt });
+    }
+  }
+  return "not-saved";
 }
 
 /**

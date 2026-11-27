@@ -29,12 +29,15 @@ export function GmailFlash({ outcome }: { readonly outcome: string | undefined }
 
   useEffect(() => {
     if (outcome === undefined) return;
-    const known = OUTCOMES[outcome];
-    if (known) toast[known.tone](known.message);
-
+    // The address bar is the record of whether this has been said: an effect can run twice
+    // (React does so on purpose in development), and the message should appear once.
     const url = new URL(window.location.href);
+    if (!url.searchParams.has("gmail")) return;
     url.searchParams.delete("gmail");
     window.history.replaceState(null, "", url);
+
+    const known = OUTCOMES[outcome];
+    if (known) toast[known.tone](known.message);
   }, [outcome, toast]);
 
   return null;

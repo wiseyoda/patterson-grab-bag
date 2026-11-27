@@ -56,8 +56,9 @@ pnpm format             # Prettier
 - `pnpm db:migrate` reads `DATABASE_URL` from the real environment only (`prisma.config.ts` ignores
   env files on purpose) and otherwise targets the local database. To migrate anything else, give
   the URL on the command line. Never point it at production casually.
-- A migration file runs as one implicit transaction, so it is all or nothing. Do not add `BEGIN`/
-  `COMMIT` (a failure then hides its real error) or anything that cannot run inside a transaction.
+- Prisma commits a plain migration file statement by statement, so a failure half-way stays
+  half-applied. Wrap every migration in one `DO $migration$ BEGIN … END $migration$;` block
+  (a test enforces it). Not `BEGIN`/`COMMIT`: a failure inside them hides its real error.
 - `CHECK` constraints live only in migration SQL (Prisma does not model them); they are noted in
   comments in `schema.prisma`.
 - Every page renders per request because the CSP nonce is per request. Do not add `loading.tsx`

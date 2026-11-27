@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 
-import { useToastHost } from "./toast";
+import { useDialogMessages } from "./toast";
 
 export interface DialogProps {
   readonly open: boolean;
@@ -25,10 +25,6 @@ const CLOSE_TRANSITION_MS = 250;
 /**
  * A modal dialog built on the native `<dialog>` element, which supplies the focus trap, the
  * inert page behind it, Escape handling and top-layer stacking. On phones it is a bottom sheet.
- *
- * The `<dialog>` itself is a transparent layer over the viewport and the panel is its child, so
- * a click that lands on the element is a click outside the panel, and messages raised while the
- * dialog is open can be shown inside the layer (see `useToastHost`).
  */
 export function Dialog({
   open,
@@ -40,6 +36,8 @@ export function Dialog({
   className,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+  useDialogMessages(messages, open);
   const titleId = useId();
   const descriptionId = useId();
   // Keep the content rendered while the dialog fades out, then drop it so forms reset.
@@ -62,12 +60,10 @@ export function Dialog({
     };
   }, [open]);
 
-  useToastHost(ref, open);
-
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={cn("dialog", className)}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
@@ -76,12 +72,23 @@ export function Dialog({
         onClose();
       }}
       onClick={(event) => {
-        // A click that lands on the dialog element itself is a click outside the panel.
+        // A click that lands on the dialog element itself is a click on the backdrop.
         if (event.target === event.currentTarget) onClose();
       }}
     >
+      {/*
+        Errors raised while the dialog is open are shown here (see `ToastProvider`). In the flow
+        of the panel, so a message never covers the title or the close button, and pinned to
+        its top edge, so it stays in view when the content is long enough to scroll.
+      */}
+      <div
+        ref={messages}
+        role="status"
+        aria-live="polite"
+        className="sticky top-0 z-10 flex flex-col gap-2 px-4 pt-4 empty:p-0"
+      />
       {contentMounted ? (
-        <div className={cn("dialog-panel flex flex-col gap-5 p-6", className)}>
+        <div className="flex flex-col gap-5 p-6">
           <header className="flex items-start justify-between gap-4">
             <div className="flex flex-col gap-1.5">
               <h2 id={titleId} className="text-xl">

@@ -137,10 +137,23 @@ until it does not.
 
 1. Edit `prisma/schema.prisma`.
 2. `pnpm db:migrate:dev --name describe-the-change` creates a migration and applies it locally.
-3. Read the generated SQL. A migration file runs as one implicit transaction, so it is all or
-   nothing as written. Do not add `BEGIN`/`COMMIT` (a failure inside an explicit transaction
-   loses its real error message), and keep out anything that cannot run in a transaction, such
-   as `CREATE INDEX CONCURRENTLY`.
+3. Read the generated SQL, then wrap all of it in a single block:
+
+   ```sql
+   DO $migration$
+   BEGIN
+       -- the generated statements
+   END
+   $migration$;
+   ```
+
+   Prisma runs a plain file one statement at a time and commits each, so a migration that fails
+   half-way would stay half-applied. One `DO` block is one statement, which Postgres runs all or
+   nothing. (An explicit `BEGIN`/`COMMIT` is also atomic but reports any failure as "current
+   transaction is aborted", losing the reason.) `migrations.test.ts` fails if a migration is not
+   shaped this way. Inside the block a bare `SELECT` must be written `PERFORM`, and nothing that
+   cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`, may appear.
+
 4. If the migration transforms existing data, write the transformation by hand and add a case to
    `tests/integration/migrations.test.ts`.
 5. `CHECK` constraints are not modeled by Prisma. Add them in the migration SQL and note them in a

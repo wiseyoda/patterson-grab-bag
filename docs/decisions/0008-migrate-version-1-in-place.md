@@ -35,7 +35,11 @@ Keep the data and the links.
   still open version 1 envelopes.
 - Hand-written SQL has to be kept in agreement with `schema.prisma`. `prisma migrate diff` shows
   none after the migrations run, and the migration test asserts that.
-- A migration file is atomic because Prisma sends it as one multi-statement query, which Postgres
-  runs as a single implicit transaction. Wrapping it in an explicit `BEGIN` and `COMMIT` looks
-  safer and is worse: a failure then surfaces as "current transaction is aborted" and the real
-  cause is lost. The migration test asserts both the atomicity and the error message.
+- Atomicity had to be built, and it took three attempts to get right. Prisma commits a plain
+  migration file one statement at a time, so the first version of `0003` could fail half-way and
+  stay half-applied. Wrapping it in `BEGIN` and `COMMIT` fixed that and broke something else: a
+  failure then surfaces as "current transaction is aborted" and the real cause is lost. Removing
+  them appeared to work, but only because Prisma happens to send a file whole when it contains
+  dollar-quoting, which an independent review caught. Each migration is now a single `DO` block:
+  one statement, atomic in Postgres whatever sends it, with the real error intact. A test
+  asserts the atomicity, the error message, and that every later migration keeps the shape.

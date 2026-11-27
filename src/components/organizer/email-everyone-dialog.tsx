@@ -42,13 +42,17 @@ export function EmailEveryoneDialog({
   onClose,
 }: EmailEveryoneDialogProps) {
   const toast = useToast();
-  const [outcome, setOutcome] = useState<InviteEmailSummary | null>(null);
+  // What a batch that did not go cleanly left behind, with the audience it was sent to: by the
+  // time it is read, the page behind may have moved on from "first send" to "reminder".
+  const [outcome, setOutcome] = useState<
+    (InviteEmailSummary & { readonly audience: BulkEmailAudience }) | null
+  >(null);
   const [send, sending] = useAction(sendInvitesAction.bind(null, event.adminToken), (summary) => {
-    if (summary.failed.length === 0 && summary.notAttempted === 0) {
+    if (summary.failed.length === 0 && summary.stoppedBecause === null) {
       toast.success(`${emails(summary.sent)} sent`);
       onClose();
     } else {
-      setOutcome(summary);
+      setOutcome({ ...summary, audience });
     }
   });
 
@@ -76,17 +80,24 @@ export function EmailEveryoneDialog({
               ))}
             </ul>
           ) : null}
+          {outcome.stoppedBecause ? (
+            <p className="text-ink-soft">
+              {outcome.stoppedBecause}
+              {outcome.notAttempted > 0 ? ` ${people(outcome.notAttempted)} still to go.` : null}
+            </p>
+          ) : null}
           {outcome.notAttempted > 0 ? (
             <p className="text-ink-soft">
-              Gmail was slow, so sending stopped with {people(outcome.notAttempted)} still to go.
-              Send again to pick up where it left off: nobody gets a second copy.
+              {outcome.audience === "not-yet-sent"
+                ? "Sending again picks up where this left off: nobody who was sent their link gets another."
+                : "Sending the reminder again would start from the top. To reach only the people still to go, use \u201cSend again\u201d next to each name."}
             </p>
-          ) : (
+          ) : outcome.failed.length > 0 ? (
             <p className="text-ink-soft">
               Check the address, or use &ldquo;Send link&rdquo; next to their name to text or copy
               it instead.
             </p>
-          )}
+          ) : null}
         </div>
       </Dialog>
     );

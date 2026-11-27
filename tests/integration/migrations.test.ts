@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createCipheriv, randomBytes } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -360,6 +360,35 @@ describe("upgrading a version 1 database", () => {
       );
       expect(columns.rows).toEqual([]);
     });
+  });
+
+  it("keeps every migration after the first to a single statement", async () => {
+    // Prisma commits a plain file of statements one by one, so a failure half-way would leave
+    // the database half-migrated. One DO block is one statement, which Postgres runs all or
+    // nothing. (0001 predates the rule and is already applied wherever version 1 ran.)
+    const directories = (
+      await readdir(path.join(root, "prisma/migrations"), { withFileTypes: true })
+    )
+      .filter((entry) => entry.isDirectory() && entry.name !== "0001_init")
+      .map((entry) => entry.name);
+    expect(directories.length).toBeGreaterThanOrEqual(2);
+
+    for (const directory of directories) {
+      const sql = await readFile(
+        path.join(root, "prisma/migrations", directory, "migration.sql"),
+        "utf8",
+      );
+      const statements = sql
+        .split("\n")
+        .filter((line) => !/^\s*(--.*)?$/.test(line))
+        .join("\n");
+      expect(statements, directory).toMatch(
+        /^DO \$migration\$\nBEGIN\n[\s\S]+\nEND\n\$migration\$;$/,
+      );
+      expect(statements.split("$migration$"), directory).toHaveLength(3);
+      // Nothing inside may end the transaction early.
+      expect(statements, directory).not.toMatch(/^\s*(COMMIT|ROLLBACK|BEGIN\s*;)/im);
+    }
   });
 
   /** A version 1 database holding only what `seed` puts in it. */

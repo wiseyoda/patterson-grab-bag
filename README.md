@@ -11,9 +11,10 @@ link that shows who they drew. Nobody else can see a match, and that includes th
 
 ## What it does
 
-- **Blind draw.** As fair as names out of a hat: every valid arrangement is equally likely
-  ([the one exception](docs/ARCHITECTURE.md#the-draw) needs more than 18 people and nearly
-  impossible rules). Nobody draws themselves, and pairs you keep apart never draw each other.
+- **Blind draw.** As fair as names out of a hat: every valid arrangement is equally likely.
+  ([One exception](docs/ARCHITECTURE.md#the-draw): a group of more than 18 split into two large
+  camps that may only draw from each other still gets a valid draw, but not a perfectly even
+  one.) Nobody draws themselves, and pairs you keep apart never draw each other.
 - **No accounts.** The organizer gets one secret link; each participant gets their own.
 - **A match is shown only when asked for.** A participant's page arrives without the name in it.
   They tap to unfold their slip, and it folds away again on the next visit.

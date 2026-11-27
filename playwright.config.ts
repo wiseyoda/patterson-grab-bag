@@ -32,7 +32,7 @@ export default defineConfig({
       // A phone-sized, touch viewport: where most participants will open their link.
       name: "phone",
       use: { ...devices["Pixel 7"], ...(channel ? { channel } : {}) },
-      testMatch: /(journey|accessibility)\.spec\.ts/,
+      testMatch: /(journey|accessibility|gmail)\.spec\.ts/,
     },
   ],
   webServer: {

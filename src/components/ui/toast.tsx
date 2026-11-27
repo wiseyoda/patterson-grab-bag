@@ -22,6 +22,8 @@ interface ToastItem {
   readonly id: number;
   readonly tone: ToastTone;
   readonly message: string;
+  /** The message area of the dialog this is shown in, or `null` for the page. */
+  readonly dialog: HTMLElement | null;
 }
 
 interface ToastApi {
@@ -33,36 +35,36 @@ interface ToastApi {
 
 const ToastContext = createContext<ToastApi | null>(null);
 
-/** Lets an open modal dialog take over showing the messages. Returns the way to give it back. */
-type ClaimHost = (element: HTMLElement) => () => void;
-const ToastHostContext = createContext<ClaimHost | null>(null);
+/** Registers an open dialog's message area. Returns the function that withdraws it. */
+type OfferDialog = (messageArea: HTMLElement) => () => void;
+const DialogMessagesContext = createContext<OfferDialog | null>(null);
 
 /** A confirmation only repeats what the person just did, so it can leave by itself. */
 const SUCCESS_VISIBLE_MS = 3_500;
+const MAX_CONFIRMATIONS = 3;
 
 /**
- * Short messages at the bottom of the screen. They live in an always-present live region, so
- * screen readers announce each one without focus moving.
+ * Short messages, announced by screen readers without focus moving.
  *
- * Confirmations fade after a few seconds. Errors do not: they can carry something the person
- * needs to act on (who an email could not be sent to), so they stay until dismissed.
+ * **Confirmations** ("Link copied") appear at the bottom of the page and fade after a few
+ * seconds.
  *
- * While a modal dialog is open the messages are rendered inside it. The browser makes everything
- * outside a modal dialog inert and paints it under the backdrop, so a message left out there
- * would be dimmed, unclickable and, on a phone, hidden behind the sheet.
+ * **Errors** stay until dismissed, because they can carry something to act on, and they appear
+ * where the person is looking. Raised while a dialog is open, an error is shown inside that
+ * dialog, above its content: the browser makes everything outside a modal dialog inert and
+ * paints it under the backdrop, so on the page it would be dimmed, impossible to dismiss and,
+ * on a phone, hidden behind the sheet. Confirmations do not follow errors into the dialog
+ * because nearly all of them are raised by the same action that closes it.
+ *
+ * Every message area is a live region that exists before anything is put in it, and a message
+ * is placed once, which is what lets assistive technology announce it once.
  */
 export function ToastProvider({ children }: { readonly children: ReactNode }) {
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
-  // Open dialogs, oldest first. The newest is on top, so that is where messages go.
-  const [hosts, setHosts] = useState<readonly HTMLElement[]>([]);
+  // Message areas of the open dialogs, oldest first. Read when a message is raised, never while
+  // rendering, so a ref and not state.
+  const openDialogs = useRef<readonly HTMLElement[]>([]);
   const nextId = useRef(1);
-
-  const claimHost = useCallback<ClaimHost>((element) => {
-    setHosts((current) => [...current, element]);
-    return () => {
-      setHosts((current) => current.filter((host) => host !== element));
-    };
-  }, []);
 
   const dismiss = useCallback((id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
@@ -71,8 +73,16 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
   const show = useCallback(
     (tone: ToastTone, message: string) => {
       const id = nextId.current++;
-      // Keep at most three on screen; older ones make way.
-      setToasts((current) => [...current.slice(-2), { id, tone, message }]);
+      const dialog = tone === "error" ? (openDialogs.current.at(-1) ?? null) : null;
+      setToasts((current) => {
+        const next = [...current, { id, tone, message, dialog }];
+        // Older confirmations make way for newer ones. An error is never pushed out.
+        const confirmations = next.filter((toast) => toast.tone === "success");
+        const surplus = new Set(
+          confirmations.slice(0, -MAX_CONFIRMATIONS).map((toast) => toast.id),
+        );
+        return next.filter((toast) => !surplus.has(toast.id));
+      });
       if (tone === "success") {
         setTimeout(() => {
           dismiss(id);
@@ -81,6 +91,17 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
     },
     [dismiss],
   );
+
+  const offerDialog = useCallback<OfferDialog>((messageArea) => {
+    openDialogs.current = [...openDialogs.current, messageArea];
+    return () => {
+      openDialogs.current = openDialogs.current.filter((area) => area !== messageArea);
+      // A dialog closed with an error still showing: keep the error, on the page.
+      setToasts((current) =>
+        current.map((toast) => (toast.dialog === messageArea ? { ...toast, dialog: null } : toast)),
+      );
+    };
+  }, []);
 
   const api = useMemo<ToastApi>(
     () => ({
@@ -94,57 +115,76 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
     [show],
   );
 
-  const host = hosts.at(-1);
-  const viewport = (
-    <div
-      role="status"
-      aria-live="polite"
-      className={cn(
-        "pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 p-4",
-        // Inside a dialog the bottom of the screen belongs to its buttons, so messages go on top.
-        host
-          ? "top-0 pt-[max(1rem,env(safe-area-inset-top))]"
-          : "bottom-0 pb-[max(1rem,env(safe-area-inset-bottom))]",
-      )}
-    >
-      {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          className={cn(
-            "pointer-events-auto flex max-w-md animate-toast-in items-start gap-2.5 rounded-control px-4 py-3 text-[0.9375rem] font-medium shadow-dialog",
-            toast.tone === "success" ? "bg-ink text-paper" : "bg-berry text-on-accent",
-          )}
-        >
-          {toast.tone === "success" ? (
-            <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          ) : (
-            <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          )}
-          <span>{toast.message}</span>
-          {toast.tone === "error" ? (
-            <button
-              type="button"
-              aria-label="Dismiss"
-              onClick={() => {
-                dismiss(toast.id);
-              }}
-              className="-my-1.5 -mr-2 ml-1 grid size-9 shrink-0 cursor-pointer place-items-center rounded-control opacity-80 transition-opacity hover:opacity-100"
-            >
-              <X aria-hidden="true" className="size-4" />
-            </button>
-          ) : null}
-        </div>
-      ))}
-    </div>
-  );
+  const dialogsWithMessages = [
+    ...new Set(toasts.flatMap((toast) => (toast.dialog ? [toast.dialog] : []))),
+  ];
 
   return (
     <ToastContext.Provider value={api}>
-      <ToastHostContext.Provider value={claimHost}>
+      <DialogMessagesContext.Provider value={offerDialog}>
         {children}
-        {host ? createPortal(viewport, host) : viewport}
-      </ToastHostContext.Provider>
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+        >
+          {toasts
+            .filter((toast) => toast.dialog === null)
+            .map((toast) => (
+              <Toast key={toast.id} toast={toast} onDismiss={dismiss} className="max-w-md" />
+            ))}
+        </div>
+        {dialogsWithMessages.map((messageArea, index) =>
+          createPortal(
+            toasts
+              .filter((toast) => toast.dialog === messageArea)
+              .map((toast) => (
+                <Toast key={toast.id} toast={toast} onDismiss={dismiss} className="shadow-none" />
+              )),
+            messageArea,
+            index,
+          ),
+        )}
+      </DialogMessagesContext.Provider>
     </ToastContext.Provider>
+  );
+}
+
+interface ToastProps {
+  readonly toast: ToastItem;
+  readonly onDismiss: (id: number) => void;
+  readonly className?: string;
+}
+
+function Toast({ toast, onDismiss, className }: ToastProps) {
+  const isError = toast.tone === "error";
+  return (
+    <div
+      className={cn(
+        "pointer-events-auto flex animate-toast-in items-start gap-2.5 rounded-control px-4 py-3 text-[0.9375rem] font-medium shadow-dialog",
+        isError ? "bg-berry text-on-accent" : "bg-ink text-paper",
+        className,
+      )}
+    >
+      {isError ? (
+        <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      ) : (
+        <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      )}
+      <span className="grow">{toast.message}</span>
+      {isError ? (
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={() => {
+            onDismiss(toast.id);
+          }}
+          className="-my-1.5 -mr-2 ml-1 grid size-9 shrink-0 cursor-pointer place-items-center rounded-control opacity-80 transition-opacity hover:opacity-100"
+        >
+          <X aria-hidden="true" className="size-4" />
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -154,12 +194,15 @@ export function useToast(): ToastApi {
   return api;
 }
 
-/** Shows messages inside `dialog` for as long as it is open. Used by `Dialog`. */
-export function useToastHost(dialog: RefObject<HTMLElement | null>, open: boolean): void {
-  const claimHost = useContext(ToastHostContext);
+/**
+ * Makes `messageArea` the place errors appear for as long as its dialog is open. Used by
+ * `Dialog`; the element should be an empty live region inside the dialog.
+ */
+export function useDialogMessages(messageArea: RefObject<HTMLElement | null>, open: boolean): void {
+  const offerDialog = useContext(DialogMessagesContext);
 
   useEffect(() => {
-    if (!open || !claimHost || !dialog.current) return;
-    return claimHost(dialog.current);
-  }, [open, claimHost, dialog]);
+    if (!open || !offerDialog || !messageArea.current) return;
+    return offerDialog(messageArea.current);
+  }, [open, offerDialog, messageArea]);
 }

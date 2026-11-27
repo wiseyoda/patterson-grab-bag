@@ -64,7 +64,12 @@ SELECT 'email values that are not an address', count(*),
        'kept; the app cannot email them until corrected'
 FROM "Participant"
 WHERE NULLIF(btrim("email"), '') IS NOT NULL
-  AND btrim("email") !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+  -- The same shape src/domain/contact.ts accepts.
+  AND (
+      length(btrim("email")) > 254
+      OR lower(btrim("email"))
+          !~ '^[^[:space:]@<>()\[\]\\,;:"]+@[^[:space:]@<>()\[\]\\,;:"]+\.[^[:space:]@<>()\[\]\\,;:".]{2,}$'
+  )
 UNION ALL
 SELECT 'participants in locked events that were never completely drawn', count(*),
        'assignment, sent and viewed marks are cleared; the event returns to setup'

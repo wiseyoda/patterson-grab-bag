@@ -210,8 +210,9 @@ depends on the size of the group:
   who must not draw within their own, or three households of ten, are drawn uniformly in well
   under a second.
 - **Step 3 is the one exception to uniformity**, and it takes both conditions at once: more than
-  18 people _and_ rules that leave fewer than roughly one valid deal in a million. Two households
-  of twelve or more who may only draw across are the practical example. There is little
+  18 people _and_ rules that leave fewer than roughly one valid deal in a million. That is not
+  an exotic rule set, only a lopsided one: two households of eleven or more who may only draw
+  from each other already get there now and then, and reliably from about thirteen each. There is little
   randomness to be had in such a draw anyway, and the result records which strategy produced it,
   which the server logs.
 
@@ -308,8 +309,15 @@ asked to reconnect. One bad address does not stop the batch; the summary names w
 
 A batch is built to be repeated. Its default audience is everyone who has not been sent a link,
 each email is recorded and counted against the daily limit as it goes, and a batch stops
-starting new sends after ninety seconds so that it always finishes inside the request. Whatever
-interrupts it, pressing the button again sends only what is still owed.
+starting new sends a minute into the request so that it finishes inside it. Whatever interrupts
+it, the organizer is told how far it got, and pressing the button again sends only what is
+still owed. An exchange runs one batch at a time: the second of two simultaneous presses is
+refused, because both would otherwise read the same list and email everyone on it twice.
+
+The guarantee is deliberately "at least once". An email is recorded after Gmail accepts it, not
+before, so a request that dies between the two leaves someone emailed but still marked as not
+sent, and a repeat would email them again. The other order would turn that rare failure into
+someone marked as sent who never heard a thing, which is the worse mistake.
 
 Messages are built by `src/server/gmail/mime.ts`, which strips line breaks from every header value
 (no header injection) and encodes non-ASCII text as RFC 2047 words. The HTML body is produced by

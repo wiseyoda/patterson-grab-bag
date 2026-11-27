@@ -42,9 +42,10 @@ applies all three migrations.
 
 The organizer page declares `maxDuration = 120` seconds for its Server Actions. Nearly everything
 finishes in milliseconds; the allowance exists for emailing a very large exchange, which goes out
-one message at a time. A batch stops starting new emails after ninety seconds and tells the
-organizer how many are left; sending again picks up where it stopped. If your plan caps function
-duration below two minutes, lower `BATCH_TIME_BUDGET_MS` in `src/server/invitations.ts` to match.
+one message at a time. A batch stops starting new emails a minute in and tells the organizer how
+many are left; sending again picks up where it stopped. If your plan caps function duration
+below two minutes, lower `BATCH_TIME_BUDGET_MS` in `src/server/invitations.ts` to match: it
+should sit about a minute under the cap.
 
 `pnpm build` runs `prisma generate` and then `next build`. It does not connect to the database and
 does not run migrations: migrating is a deliberate step you take, not a side effect of a deploy.

@@ -30,8 +30,8 @@ exchanges, matches and links carry over. See
 ### Changed
 
 - **The draw is uniform.** Every arrangement that fits the rules is equally likely, exactly, for
-  any group whose rules can be sampled or counted (the documented exception needs more than 18
-  people and almost no valid arrangements). Version 1 always produced one big loop, which ruled
+  any group whose rules can be sampled or counted (the documented exception is more than 18
+  people split into two large camps that may only draw from each other). Version 1 always produced one big loop, which ruled
   out arrangements a real hat allows.
 - **A redraw works whenever one is possible.** It keeps the slips people have opened and redraws
   the rest, replacing version 1's "needs at least three unopened" rule and its retry loop.
