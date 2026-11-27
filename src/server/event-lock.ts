@@ -23,18 +23,23 @@ export async function withEventLock<T>(
   target: { readonly adminToken: string } | { readonly eventId: string },
   work: (tx: Tx, event: LockedEvent) => Promise<T>,
 ): Promise<T> {
-  return db().$transaction(async (tx) => {
-    const rows =
-      "adminToken" in target
-        ? await tx.$queryRaw<LockedEvent[]>`
+  return db().$transaction(
+    async (tx) => {
+      const rows =
+        "adminToken" in target
+          ? await tx.$queryRaw<LockedEvent[]>`
             SELECT "id"::text, "name", "drawnAt" FROM "Event"
             WHERE "adminToken" = ${target.adminToken} FOR UPDATE`
-        : await tx.$queryRaw<LockedEvent[]>`
+          : await tx.$queryRaw<LockedEvent[]>`
             SELECT "id"::text, "name", "drawnAt" FROM "Event"
             WHERE "id" = ${target.eventId}::uuid FOR UPDATE`;
 
-    const event = rows[0];
-    if (!event) throw notFound("exchange");
-    return work(tx, event);
-  });
+      const event = rows[0];
+      if (!event) throw notFound("exchange");
+      return work(tx, event);
+    },
+    // Generous limits: a request may queue behind another change to the same exchange, and the
+    // database may be a network hop away. Prisma's defaults (2s to start, 5s to finish) are tight.
+    { maxWait: 10_000, timeout: 15_000 },
+  );
 }

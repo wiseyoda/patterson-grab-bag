@@ -40,6 +40,10 @@ applies all three migrations.
    environment.
 4. Deploy.
 
+The organizer page declares `maxDuration = 120` seconds for its Server Actions. Nearly everything
+finishes in milliseconds; the allowance exists for emailing a very large exchange, which goes out
+one message at a time. If your plan caps function duration lower, that cap applies.
+
 `pnpm build` runs `prisma generate` and then `next build`. It does not connect to the database and
 does not run migrations: migrating is a deliberate step you take, not a side effect of a deploy.
 

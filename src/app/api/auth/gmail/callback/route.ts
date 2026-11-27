@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { adminPath, appUrl } from "@/server/app-url";
 import { AppError } from "@/server/errors";
 import { finishGmailConnection } from "@/server/gmail/connection";
-import { flowCookieName } from "@/server/gmail/flow-cookie";
+import { flowCookie } from "@/server/gmail/flow-cookie";
 import { sendOrganizerLinkEmail } from "@/server/invitations";
 import { log } from "@/server/logger";
 
@@ -12,16 +12,17 @@ import { log } from "@/server/logger";
  * Where Google sends the organizer after the consent screen.
  *
  * All the checking happens in `finishGmailConnection`. This handler only moves values in and
- * out of HTTP: it reads the query string and the flow cookie, clears the cookie (it is single
- * use), and redirects back to the page the organizer came from with the outcome in `?gmail=`.
+ * out of HTTP: it reads the query string and the flow cookie, clears the cookie, and redirects back to the page the organizer came from with the outcome in `?gmail=`.
  * The path of this route is registered with Google, so it must not change.
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const query = request.nextUrl.searchParams;
   const jar = await cookies();
-  const cookieName = flowCookieName();
-  const sealedFlow = jar.get(cookieName)?.value;
-  jar.delete(cookieName);
+  // The cookie is single use. It is cleared by overwriting it with the same attributes: a
+  // `__Host-` cookie can only be replaced by one that is also Secure and path-scoped.
+  const cookie = flowCookie(0);
+  const sealedFlow = jar.get(cookie.name)?.value;
+  jar.set(cookie.name, "", cookie.options);
 
   const backTo = (path: string, outcome: string): NextResponse =>
     NextResponse.redirect(new URL(`${path}?gmail=${outcome}`, appUrl()), 303);

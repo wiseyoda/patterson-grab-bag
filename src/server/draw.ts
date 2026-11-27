@@ -87,18 +87,23 @@ async function drawAndSave(
     throw new Error(`Refusing to save an invalid draw: ${violations.join("; ")}`);
   }
 
-  const changed = ids.filter((id) => !keep.has(id));
+  const givers = ids.filter((id) => !keep.has(id));
+  const recipients = givers.map((giver) => outcome.assignment.get(giver) ?? "");
   // `recipientId` is unique, so clear the old values before writing the new ones; otherwise two
   // people would briefly share a recipient and the constraint would reject the update.
   await tx.participant.updateMany({
-    where: { eventId, id: { in: changed } },
+    where: { eventId, id: { in: givers } },
     data: { recipientId: null },
   });
-  for (const giverId of changed) {
-    await tx.participant.update({
-      where: { id: giverId },
-      data: { recipientId: outcome.assignment.get(giverId) ?? null },
-    });
+  // One statement for the whole draw, however many people are in it: a hundred separate updates
+  // over a slow link could outlast the transaction.
+  const written = await tx.$executeRaw`
+    UPDATE "Participant" AS participant
+    SET "recipientId" = drawn.recipient, "updatedAt" = now()
+    FROM unnest(${givers}::uuid[], ${recipients}::uuid[]) AS drawn(giver, recipient)
+    WHERE participant."id" = drawn.giver AND participant."eventId" = ${eventId}::uuid`;
+  if (written !== givers.length) {
+    throw new Error(`Expected to save ${givers.length} matches but saved ${written}`);
   }
 
   log.info("draw.saved", {
@@ -107,7 +112,7 @@ async function drawAndSave(
     kept: keep.size,
     strategy: outcome.strategy,
   });
-  return changed.length;
+  return givers.length;
 }
 
 /** The first draw. Freezes the roster. */

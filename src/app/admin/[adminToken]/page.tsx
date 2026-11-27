@@ -18,6 +18,12 @@ import { getOrganizerEvent, type OrganizerEvent } from "@/server/events";
 
 type Props = PageProps<"/admin/[adminToken]">;
 
+/**
+ * Upper bound, in seconds, for this page's Server Actions. Everything is quick except emailing a
+ * large exchange: Gmail is sent to one message at a time, at roughly two a second.
+ */
+export const maxDuration = 120;
+
 async function loadEvent(params: Props["params"]): Promise<OrganizerEvent> {
   const { adminToken } = await params;
   // Reject anything that is not token-shaped before it reaches the database.

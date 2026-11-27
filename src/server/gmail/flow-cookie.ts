@@ -13,7 +13,7 @@ import { appUrl } from "../app-url";
 export function flowCookie(maxAgeSeconds: number) {
   const secure = appUrl().startsWith("https://");
   return {
-    name: flowCookieName(),
+    name: secure ? "__Host-gb_oauth" : "gb_oauth",
     options: {
       httpOnly: true,
       secure,
@@ -22,8 +22,4 @@ export function flowCookie(maxAgeSeconds: number) {
       maxAge: maxAgeSeconds,
     } as const,
   };
-}
-
-export function flowCookieName(): string {
-  return appUrl().startsWith("https://") ? "__Host-gb_oauth" : "gb_oauth";
 }

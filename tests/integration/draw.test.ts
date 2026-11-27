@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { LIMITS } from "@/domain/limits";
 import { db } from "@/server/db";
 import { drawEvent, redrawEvent, resetDraw } from "@/server/draw";
 import { addExclusion } from "@/server/exclusions";
@@ -50,6 +51,16 @@ describe("drawing names", () => {
     expect(matches.Ben).not.toBe("Ada");
     expect(matches.Cy).not.toBe("Dee");
     expect(matches.Dee).not.toBe("Cy");
+  });
+
+  it("draws the largest exchange allowed", async () => {
+    const crowd = Array.from({ length: LIMITS.participants }, (_, index) => `P${index}`);
+    const { adminToken } = await createExchange(crowd);
+
+    expect(await drawEvent(adminToken)).toEqual({ participants: LIMITS.participants });
+    expectValidDraw(await matchesByName(adminToken));
+    expect(await redrawEvent(adminToken)).toEqual({ redrawn: LIMITS.participants, kept: 0 });
+    expectValidDraw(await matchesByName(adminToken));
   });
 
   it("refuses to draw twice", async () => {
