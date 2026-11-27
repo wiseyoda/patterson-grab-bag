@@ -25,6 +25,30 @@ function seededRandom(seed: number): RandomInt {
   };
 }
 
+/**
+ * Makes rejection sampling come up empty, so the strategy behind it can be tested. A source that
+ * answers 0 never moves a recipient, and the first giver is dealt themselves every time; after
+ * `calls` such answers the real source takes over. (Only for requests without kept matches.)
+ */
+function afterFailedShuffles(calls: number, random: RandomInt): RandomInt {
+  let remaining = calls;
+  return (exclusiveMax) => (remaining-- > 0 ? 0 : random(exclusiveMax));
+}
+
+/** Excludes every pair except "each person may give to the next", leaving one arrangement. */
+function ringOnly(participants: readonly string[]): Pair[] {
+  const next = new Map(
+    participants.map((id, index) => [id, participants[(index + 1) % participants.length]]),
+  );
+  const exclusions: Pair[] = [];
+  for (const [index, a] of participants.entries()) {
+    for (const b of participants.slice(index + 1)) {
+      if (next.get(a) !== b && next.get(b) !== a) exclusions.push([a, b]);
+    }
+  }
+  return exclusions;
+}
+
 const people = (count: number): string[] =>
   Array.from({ length: count }, (_, index) => `p${index}`);
 
@@ -174,25 +198,126 @@ describe("drawNames", () => {
     }
   });
 
-  it("falls back to matching when valid arrangements are too rare to sample", () => {
-    // 14 people in a ring where each may only give to the next person: exactly one arrangement
-    // out of 14! shuffles, which rejection sampling will not find.
-    const participants = people(14);
-    const allowed = new Set(participants.map((id, index) => `${id}>p${(index + 1) % 14}`));
-    const exclusions: Pair[] = [];
-    for (const a of participants) {
-      for (const b of participants) {
-        if (a < b && !allowed.has(`${a}>${b}`) && !allowed.has(`${b}>${a}`)) {
-          exclusions.push([a, b]);
-        }
-      }
+  it("stays exactly uniform when shuffles keep failing", () => {
+    // Three couples kept apart: 80 arrangements. Rejection sampling is made to fail every time,
+    // so each of these draws comes from counting.
+    const request = {
+      participants: people(6),
+      exclusions: [
+        ["p0", "p1"],
+        ["p2", "p3"],
+        ["p4", "p5"],
+      ] as Pair[],
+    };
+    const expected = allValidAssignments(request);
+    expect(expected).toHaveLength(80);
+    const random = seededRandom(1843);
+    const counts = new Map<string, number>();
+    const runs = 64_000;
+
+    for (let run = 0; run < runs; run++) {
+      const outcome = drawNames({ ...request, random: afterFailedShuffles(6 * 50, random) });
+      if (!outcome.ok) throw new Error("expected a draw");
+      expect(outcome.strategy).toBe("uniform");
+      const id = key(outcome.assignment);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
     }
 
+    expect(new Set(counts.keys())).toEqual(new Set(expected.map(key)));
+    const share = runs / expected.length;
+    for (const count of counts.values()) {
+      expect(Math.abs(count - share) / share).toBeLessThan(0.15);
+    }
+  });
+
+  it("finds the one arrangement in 87 billion without giving up uniformity", () => {
+    // 14 people who may each give only to the next: one valid arrangement out of 14! shuffles.
+    const participants = people(14);
+    const exclusions = ringOnly(participants);
+
     const outcome = drawNames({ participants, exclusions, random: seededRandom(7) });
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.strategy).toBe("uniform");
+    expect(listViolations(participants, outcome.assignment, exclusions)).toEqual([]);
+  });
+
+  it("counts correctly at the largest size it takes on", () => {
+    // 18 people, nobody excluded, and rejection sampling switched off: the count is the number
+    // of derangements of 18, which only just fits in a double.
+    const participants = people(18);
+    const random = afterFailedShuffles(18 * 50, seededRandom(99));
+
+    const outcome = drawNames({ participants, random });
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.strategy).toBe("uniform");
+    expect(listViolations(participants, outcome.assignment)).toEqual([]);
+  });
+
+  it("gives the same valid answers whichever uniform strategy runs", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: MIN_PARTICIPANTS, max: 7 }),
+        fc.array(fc.tuple(fc.nat(6), fc.nat(6)), { maxLength: 8 }),
+        fc.integer(),
+        (count, rawPairs, seed) => {
+          const participants = people(count);
+          const exclusions = rawPairs
+            .filter(([a, b]) => a !== b && a < count && b < count)
+            .map(([a, b]): Pair => [`p${a}`, `p${b}`]);
+          const valid = new Set(allValidAssignments({ participants, exclusions }).map(key));
+
+          const outcome = drawNames({
+            participants,
+            exclusions,
+            random: afterFailedShuffles(count * 50, seededRandom(seed)),
+          });
+
+          expect(outcome.ok).toBe(valid.size > 0);
+          if (outcome.ok) expect(valid.has(key(outcome.assignment))).toBe(true);
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("falls back to matching only for a large group with almost no valid arrangements", () => {
+    // The same ring with 20 people is past what counting takes on, and one arrangement in 20!
+    // is not something shuffling will find.
+    const participants = people(20);
+    const exclusions = ringOnly(participants);
+
+    const outcome = drawNames({ participants, exclusions, random: seededRandom(7) });
+
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.strategy).toBe("matching");
     expect(listViolations(participants, outcome.assignment, exclusions)).toEqual([]);
+  });
+
+  it("samples household-sized rules uniformly", () => {
+    // Five households of six, nobody drawing within their own: about one shuffle in 400 is
+    // valid, which used to exhaust the attempt budget half the time.
+    const participants = people(30);
+    const exclusions: Pair[] = [];
+    for (const [index, a] of participants.entries()) {
+      for (const [other, b] of participants.entries()) {
+        if (index < other && Math.floor(index / 6) === Math.floor(other / 6)) {
+          exclusions.push([a, b]);
+        }
+      }
+    }
+    const random = seededRandom(30);
+
+    for (let run = 0; run < 25; run++) {
+      const outcome = drawNames({ participants, exclusions, random });
+      if (!outcome.ok) throw new Error("expected a draw");
+      expect(outcome.strategy).toBe("uniform");
+      expect(listViolations(participants, outcome.assignment, exclusions)).toEqual([]);
+    }
   });
 
   it("uses a secure random source by default", () => {
