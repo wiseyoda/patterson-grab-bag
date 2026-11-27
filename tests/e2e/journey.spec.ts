@@ -124,6 +124,11 @@ test("an exchange from first visit to opened slips", async ({ page, browser }) =
     await adasPage.getByLabel("Your wishlist").fill("Mechanical pencils\nAnything by Babbage");
     await adasPage.getByRole("button", { name: "Save wishlist" }).click();
     await expect(adasPage.getByText("Wishlist saved")).toBeVisible();
+    // Saving must not wipe what was typed, and must not fold the slip back up.
+    await expect(adasPage.getByLabel("Your wishlist")).toHaveValue(
+      "Mechanical pencils\nAnything by Babbage",
+    );
+    await expect(adasPage.getByRole("button", { name: "Fold it back up" })).toBeVisible();
 
     await adasPage.getByRole("button", { name: "Fold it back up" }).click();
     await adasPage.reload();

@@ -43,6 +43,13 @@ export default defineConfig({
     env: {
       DATABASE_URL: databaseUrl("grab_bag_e2e"),
       APP_URL: baseURL,
+      // Placeholder Google credentials switch the Gmail feature on, so its interface and the
+      // start and end of the OAuth flow can be tested. No test ever reaches Google: the browser
+      // tests intercept the consent screen, and the token exchange is covered by the
+      // integration suite against a scripted stand-in.
+      GOOGLE_CLIENT_ID: "e2e-client-id.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: "e2e-client-secret",
+      OAUTH_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
     },
   },
 });

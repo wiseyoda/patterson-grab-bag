@@ -2,7 +2,7 @@
   "name": "grab-bag",
   "version": "2.0.0",
   "private": true,
-  "description": "Secret Santa organiser with blind draws, exclusions, wishlists and one-tap reveals.",
+  "description": "Secret Santa organizer with blind draws, exclusions, wishlists and one-tap reveals.",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {

@@ -1,3 +1,4 @@
+import { GmailFlash } from "@/components/gmail-flash";
 import { CreateExchangeForm } from "@/components/landing/create-exchange-form";
 import { RecentExchanges } from "@/components/landing/recent-exchanges";
 import { SlipScatter } from "@/components/landing/slip-scatter";
@@ -37,7 +38,10 @@ const FACTS = [
   },
 ] as const;
 
-export default function HomePage() {
+export default async function HomePage({ searchParams }: PageProps<"/">) {
+  // Set by the Gmail callback when a connection attempt cannot be tied to an exchange.
+  const { gmail } = await searchParams;
+
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col px-5 sm:px-8">
       <header className="py-6">
@@ -102,6 +106,8 @@ export default function HomePage() {
         <p>Grab Bag draws names for gift exchanges.</p>
         <p>No accounts, no ads, no tracking.</p>
       </footer>
+
+      <GmailFlash outcome={Array.isArray(gmail) ? gmail[0] : gmail} />
     </div>
   );
 }

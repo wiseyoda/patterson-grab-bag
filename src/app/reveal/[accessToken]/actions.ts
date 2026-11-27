@@ -1,5 +1,7 @@
 "use server";
 
+import { refresh } from "next/cache";
+
 import { wishlistSchema } from "@/domain/schemas";
 import type { ActionResult, FormState } from "@/lib/action-result";
 import { parseToken, runAction, runFormAction } from "@/server/action";
@@ -29,6 +31,9 @@ export async function saveWishlistAction(
     const token = parseToken(accessToken);
     await enforceRateLimit(RATE_LIMITS.wishlist, token);
     await saveWishlist(token, wishlist);
+    // React resets a form to its default values once its action finishes. Refreshing makes the
+    // saved text the new default, so the field keeps showing what was just typed.
+    refresh();
     return wishlist === null ? "Wishlist cleared" : "Wishlist saved";
   });
 }

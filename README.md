@@ -3,6 +3,8 @@
 Draw names for a gift exchange. Add everyone, press one button, and send each person a private
 link that shows who they drew. Nobody else can see a match, and that includes the organizer.
 
+![The Grab Bag home page: names on slips of paper beside a form to start an exchange](docs/screenshots/home.png)
+
 | Organize                                                    | Draw                                                    | Unfold                                                      |
 | ----------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------- |
 | ![The organizer page](docs/screenshots/organizer-setup.png) | ![After the draw](docs/screenshots/organizer-drawn.png) | ![A participant's slip](docs/screenshots/slip-unfolded.png) |
