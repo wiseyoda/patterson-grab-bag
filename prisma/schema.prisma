@@ -1,0 +1,117 @@
+// Grab Bag data model.
+//
+// Invariants the database cannot express on its own are enforced in `src/server` and, where
+// Postgres can help, by CHECK constraints written by hand in the migrations (Prisma does not model
+// those, so they are listed next to the fields they guard).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// A gift exchange. Whoever holds `adminToken` is the organizer; there are no accounts.
+model Event {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  /// Capability token for the organizer link (`/admin/<adminToken>`). Opaque; never logged.
+  adminToken String    @unique
+  name       String
+  /// Calendar date of the exchange. A date, not an instant: it has no time zone.
+  eventDate  DateTime? @db.Date
+  /// Free text on purpose ("$25", "around £30", "one book"), not a number.
+  budget     String?
+  rules      String?
+  /// Set when names are drawn. While set, every participant has a recipient.
+  drawnAt    DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(3)
+
+  participants    Participant[]
+  exclusions      Exclusion[]
+  gmailCredential GmailCredential?
+}
+
+/// One person in an exchange. Whoever holds `accessToken` is that person.
+model Participant {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  eventId     String         @db.Uuid
+  /// Capability token for the personal link (`/reveal/<accessToken>`). Opaque; never logged.
+  accessToken String         @unique
+  name        String
+  email       String?
+  phone       String?
+  /// Gift hints written by this participant, shown only to whoever drew them.
+  wishlist    String?
+  /// Who this participant gives to. Unique, so each person receives exactly one gift.
+  /// CHECK: "recipientId" <> "id" (nobody draws themselves).
+  recipientId String?        @unique @db.Uuid
+  /// When this participant's link was most recently sent (emailed by the app, or passed along by
+  /// the organizer), and which of the two it was. Both are null before a draw.
+  invitedAt   DateTime?      @db.Timestamptz(3)
+  invitedVia  InviteChannel?
+  /// When the participant first opened their match. Opened matches survive a redraw.
+  revealedAt  DateTime?      @db.Timestamptz(3)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(3)
+
+  event      Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  recipient  Participant? @relation("Draw", fields: [recipientId], references: [id], onDelete: SetNull)
+  giver      Participant? @relation("Draw")
+  exclusionA Exclusion[]  @relation("ExclusionA")
+  exclusionB Exclusion[]  @relation("ExclusionB")
+
+  @@index([eventId])
+}
+
+enum InviteChannel {
+  /// Sent from the organizer's connected Gmail account.
+  EMAIL
+  /// Copied, texted or shared by the organizer themselves.
+  LINK
+}
+
+/// Two participants who must not draw each other, in either direction.
+/// Stored once per pair with the smaller id first. CHECK: "participantAId" < "participantBId".
+model Exclusion {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  eventId        String   @db.Uuid
+  participantAId String   @db.Uuid
+  participantBId String   @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  event        Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  participantA Participant @relation("ExclusionA", fields: [participantAId], references: [id], onDelete: Cascade)
+  participantB Participant @relation("ExclusionB", fields: [participantBId], references: [id], onDelete: Cascade)
+
+  @@unique([participantAId, participantBId])
+  @@index([eventId])
+  @@index([participantBId])
+}
+
+/// The organizer's Gmail authorization for one event, used only to send that event's emails.
+model GmailCredential {
+  id                     String    @id @default(uuid(7)) @db.Uuid
+  eventId                String    @unique @db.Uuid
+  gmailAddress           String
+  /// Sealed OAuth refresh token (see `src/server/crypto.ts`). Access tokens are never stored.
+  refreshTokenCiphertext String
+  connectedAt            DateTime  @default(now()) @db.Timestamptz(3)
+  /// Set when Google rejects the refresh token, so the UI can ask the organizer to reconnect.
+  revokedAt              DateTime? @db.Timestamptz(3)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+/// Fixed-window counters for rate limiting (see `src/server/rate-limit.ts`).
+model RateLimitBucket {
+  /// "<scope>:<subject hash>", for example "create-event:3f9a…".
+  key         String   @id
+  windowStart DateTime @db.Timestamptz(3)
+  count       Int
+  expiresAt   DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}

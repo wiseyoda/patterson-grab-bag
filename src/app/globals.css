@@ -1,0 +1,375 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ *
+ * The palette comes from the subject: slips of white notepaper, pen ink, a dark green tablecloth
+ * and one berry-red accent. Tailwind's stock colors are removed so nothing off-palette can creep
+ * in. Dark mode overrides the same variables further down; the "table" and the slips keep their
+ * colors in both modes, because paper is paper.
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-paper: #f3f6f4;
+  --color-surface: #ffffff;
+  --color-sunken: #e8efeb;
+  --color-line: #d2ddd7;
+  --color-line-strong: #a9bbb2;
+  --color-ink: #10231d;
+  --color-ink-soft: #3a4d45;
+  --color-ink-faint: #586b62;
+  --color-accent: #1b4d3e;
+  --color-accent-hover: #123a2e;
+  --color-on-accent: #ffffff;
+  --color-accent-wash: #e0eee6;
+  --color-berry: #ad1f2c;
+  --color-berry-hover: #8a1722;
+  --color-berry-wash: #fbebea;
+
+  --color-table: #0f2a22;
+  --color-table-raised: #173a2f;
+  --color-table-ink: #e7f0ea;
+  --color-table-ink-soft: #a9c2b6;
+  --color-slip: #fffdf7;
+  --color-slip-shade: #efe9da;
+  --color-pen: #1c2a52;
+
+  --font-sans: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-hand: var(--font-caveat), "Bradley Hand", "Segoe Print", cursive;
+
+  --radius-control: 0.625rem;
+  --radius-panel: 1rem;
+  --radius-slip: 0.1875rem;
+
+  --shadow-slip: 0 1px 1px rgb(0 0 0 / 0.1), 0 8px 16px -6px rgb(0 0 0 / 0.35);
+  --shadow-dialog: 0 24px 60px -12px rgb(6 20 15 / 0.35), 0 0 0 1px rgb(6 20 15 / 0.06);
+
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  /*
+   * A lightly underdamped spring (stiffness 90, damping 15, mass 0.9) sampled over 900ms: it
+   * arrives quickly, overshoots by under 1% and settles. Used for the slip unfolding.
+   */
+  --ease-unfold: linear(
+    0,
+    0.038,
+    0.129,
+    0.245,
+    0.369,
+    0.488,
+    0.596,
+    0.69,
+    0.769,
+    0.833,
+    0.884,
+    0.923,
+    0.952,
+    0.973,
+    0.987,
+    0.997,
+    1.003,
+    1.007,
+    1.008,
+    1.009,
+    1.008,
+    1.008,
+    1.007,
+    1.005,
+    1.004,
+    1.003,
+    1.003,
+    1.002,
+    1.001,
+    1.001,
+    1
+  );
+
+  --animate-slip-drop: slip-drop 0.7s var(--ease-settle) both;
+  --animate-spin: spin 0.7s linear infinite;
+  --animate-pulse: pulse 1.6s ease-in-out infinite;
+  --animate-toast-in: toast-in 0.25s var(--ease-settle) both;
+  --animate-draw-stroke: draw-stroke 0.6s 0.15s ease-out both;
+  --animate-write-in: write-in 0.7s 0.45s ease-out both;
+
+  @keyframes slip-drop {
+    from {
+      opacity: 0;
+      translate: 0 -1.5rem;
+      rotate: calc(var(--slip-tilt, 0deg) - 6deg);
+    }
+  }
+  @keyframes spin {
+    to {
+      rotate: 360deg;
+    }
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.5;
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      translate: 0 0.5rem;
+    }
+  }
+  /* Negative insets leave room for pen strokes that reach outside the text box. */
+  @keyframes write-in {
+    from {
+      clip-path: inset(-25% 110% -25% -10%);
+    }
+    to {
+      clip-path: inset(-25% -10% -25% -10%);
+    }
+  }
+  @keyframes draw-stroke {
+    from {
+      stroke-dashoffset: var(--stroke-length, 300);
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+}
+
+@layer base {
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-paper: #0b1b16;
+      --color-surface: #11261f;
+      --color-sunken: #08140f;
+      --color-line: #20392f;
+      --color-line-strong: #3a584c;
+      --color-ink: #e8f0eb;
+      --color-ink-soft: #b6c7be;
+      --color-ink-faint: #8fa398;
+      --color-accent: #8fd3b4;
+      --color-accent-hover: #abe1c8;
+      --color-on-accent: #0b1b16;
+      --color-accent-wash: #16332a;
+      --color-berry: #f4838b;
+      --color-berry-hover: #f8a2a8;
+      --color-berry-wash: #36161a;
+      --color-table: #143329;
+      --color-table-raised: #1c4436;
+    }
+  }
+
+  html {
+    color-scheme: light dark;
+    background: var(--color-paper);
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 1.5rem;
+  }
+
+  body {
+    min-height: 100dvh;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.55;
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  /* Date inputs render their own widgets; keep them in step with the palette. */
+  input[type="date"] {
+    min-height: 2.75rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-delay: 0ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /*
+   * Dialogs use the native <dialog> element: the browser provides the focus trap, Escape to
+   * close, and the inert background. Only the look and the entry transition are ours.
+   */
+  .dialog {
+    margin: auto;
+    width: min(32rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-dialog);
+    opacity: 0;
+    translate: 0 0.75rem;
+    transition:
+      opacity 0.18s ease-out,
+      translate 0.25s var(--ease-settle),
+      overlay 0.25s allow-discrete,
+      display 0.25s allow-discrete;
+  }
+  .dialog[open] {
+    opacity: 1;
+    translate: 0 0;
+    @starting-style {
+      opacity: 0;
+      translate: 0 0.75rem;
+    }
+  }
+  .dialog::backdrop {
+    background: rgb(6 20 15 / 0);
+    transition:
+      background 0.25s ease-out,
+      overlay 0.25s allow-discrete,
+      display 0.25s allow-discrete;
+  }
+  .dialog[open]::backdrop {
+    background: rgb(6 20 15 / 0.55);
+    @starting-style {
+      background: rgb(6 20 15 / 0);
+    }
+  }
+  html:has(.dialog[open]) {
+    overflow: hidden;
+  }
+
+  /* On phones a dialog becomes a sheet that rises from the bottom edge. */
+  @media (max-width: 40rem) {
+    .dialog {
+      margin: auto 0 0;
+      width: 100vw;
+      max-width: none;
+      max-height: 92dvh;
+      border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+      translate: 0 2rem;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .dialog[open] {
+      @starting-style {
+        translate: 0 2rem;
+      }
+    }
+  }
+
+  /*
+   * A slip of notepaper with a name written on it: the one piece of imagery in the app.
+   * Faint ruled lines and a hair of grain make it read as paper without a single image file.
+   */
+  .slip {
+    position: relative;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-slip);
+    background-color: var(--color-slip);
+    background-image:
+      linear-gradient(
+        to bottom,
+        transparent calc(100% - 0.6em - 1px),
+        rgb(70 110 170 / 0.22) calc(100% - 0.6em - 1px),
+        rgb(70 110 170 / 0.22) calc(100% - 0.6em),
+        transparent calc(100% - 0.6em)
+      ),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .3 0 0 0 0 .2 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+    box-shadow: var(--shadow-slip);
+    color: var(--color-pen);
+    font-family: var(--font-hand);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  /* The other side of a slip: blank, with the crease of having been folded once. */
+  .slip-blank {
+    background-image:
+      linear-gradient(
+        to bottom,
+        transparent calc(50% - 0.5px),
+        rgb(60 50 30 / 0.16) calc(50% - 0.5px),
+        rgb(60 50 30 / 0.16) calc(50% + 0.5px),
+        transparent calc(50% + 0.5px)
+      ),
+      linear-gradient(
+        to bottom,
+        rgb(255 255 255 / 0.5),
+        transparent 50%,
+        rgb(60 50 30 / 0.07) 50%,
+        transparent
+      );
+  }
+
+  /* The outside of the folded slip: blank, lit from above, a little darker toward the fold. */
+  .slip-outside {
+    background-image: linear-gradient(
+      to bottom,
+      rgb(60 50 30 / 0.1),
+      transparent 45%,
+      rgb(255 255 255 / 0.4)
+    );
+  }
+
+  /*
+   * The green tablecloth: the dark surface slips lie on. Inside it the ordinary tokens are
+   * re-pointed at tablecloth colors, so every shared component (buttons, fields, messages) works
+   * on it unchanged, in light and dark mode alike. The primary button becomes paper-colored.
+   */
+  .on-table {
+    color-scheme: dark;
+    --color-paper: var(--color-table);
+    --color-surface: var(--color-table-raised);
+    --color-sunken: #0b2019;
+    --color-line: #2b4d41;
+    --color-line-strong: #4a6f61;
+    --color-ink: var(--color-table-ink);
+    --color-ink-soft: var(--color-table-ink-soft);
+    --color-ink-faint: #8ea79b;
+    --color-accent: var(--color-slip);
+    --color-accent-hover: #ffffff;
+    --color-on-accent: #0f2a22;
+    --color-accent-wash: #1f4a3b;
+    --color-berry: #f4838b;
+    --color-berry-hover: #f8a2a8;
+    --color-berry-wash: #3a181c;
+    background-color: var(--color-table);
+    color: var(--color-table-ink);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}

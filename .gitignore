@@ -1,28 +1,28 @@
-# macOS
-.DS_Store
-
-# Dependencies and build artifacts
+# Dependencies
 node_modules/
-.pnp/
-.pnp.*
+
+# Build output
 .next/
 out/
-dist/
-build/
-coverage/
 *.tsbuildinfo
+next-env.d.ts
 
-# Tooling
-.vercel/
-.turbo/
+# Generated Prisma client (rebuilt by `prisma generate` on install and build)
+src/generated/
 
-# Environment files
+# Environment files: never commit real values
 .env
 .env.*
 !.env.example
-!.env*.example
 
-# Logs
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
+# Test output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# Tooling
+.vercel/
+.DS_Store
+*.pem
+*.log

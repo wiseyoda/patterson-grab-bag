@@ -1,0 +1,7 @@
+# Dependencies allowed to run install scripts. Everything else is blocked by pnpm's default.
+allowBuilds:
+  "@prisma/engines": true
+  esbuild: true
+  prisma: true
+  sharp: true
+  unrs-resolver: true

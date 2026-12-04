@@ -1,0 +1,9 @@
+.next/
+node_modules/
+src/generated/
+pnpm-lock.yaml
+prisma/migrations/
+playwright-report/
+test-results/
+coverage/
+projects/
